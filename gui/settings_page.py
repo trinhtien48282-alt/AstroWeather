@@ -7,6 +7,7 @@ from gui.qt import messagebox
 from gui import qt
 
 from astro.numpy_engine import apply_perf, HAVE_NUMPY
+from astronomy.scoring import BORTLE_NELM
 from config import log_error, save_config
 from gui.theme import DEEP
 from planner.planner import engine_check, HAVE_ASTROPY
@@ -198,6 +199,7 @@ class SettingsPage:
 
     def on_bortle(self, value):
         self.cfg["bortle"] = int(value)
+        self.sky_set_star_limit(BORTLE_NELM.get(int(value), 5.6))
         save_config(self.cfg)
         self.reanalyze()
         self.update_calcs()

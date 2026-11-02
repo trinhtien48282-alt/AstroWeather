@@ -140,8 +140,12 @@ class _LayoutMixin:
         if horiz:
             self.setSizePolicy(_EXP if expand else _MAX, _EXP if fill in ("y", "both") else _MAX)
         else:
-            self.setSizePolicy(_EXP if fill in ("x", "both") else (_PREF if wrapped else _MAX), _EXP if expand else _PREF)
-        box = self._wrap(padx, pady, _pack_align(anchor, horiz))
+            self.setSizePolicy(_EXP if fill in ("x", "both") or wrapped else _MAX, _EXP if expand else _PREF)
+        if wrapped:  # setSizePolicy(h, v) drops QLabel's height-for-width flag
+            p = self.sizePolicy()
+            p.setHeightForWidth(True)
+            self.setSizePolicy(p)
+        box = self._wrap(padx, pady, NO_ALIGN if wrapped and not horiz else _pack_align(anchor, horiz))
         stretch = 1 if expand else 0
         if side in ("right", "bottom"):
             layout.insertLayout(parent._n_start + 1, box, stretch)

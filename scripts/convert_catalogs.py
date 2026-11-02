@@ -457,6 +457,7 @@ def main() -> int:
         Path("data/stars.6.json"),
         Path("data/stars.8.json"),
         Path("data/stars.14.json"),
+        Path("data/stars.20.json"),
         Path("data/dsos.6.json"),
         Path("data/dsos.14.json"),
         Path("data/dsos.bright.json"),

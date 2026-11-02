@@ -1,8 +1,9 @@
 """Extra deep-sky objects for the sky chart from the AWDS binaries (no GUI).
 
 The hand-made astro.catalog.CATALOG keeps its names, sizes and scope ratings; objects that are already there
-(same place, within MATCH_DEG) are left out here. Types come from d3-celestial; only types that map onto the
-chart's KIND_NAMES are kept. Objects without a magnitude (999) are not drawn. Positions are J2000, no proper motion.
+(same place, within MATCH_DEG) are left out here. Files (data/binary): messier.awds (always, wins ties) plus dsos.6.awds or
+dsos.14.awds, whichever is the shallowest that reaches the magnitude limit. Only types that map onto the chart's KIND_NAMES
+are kept; objects without a magnitude (999) are not drawn. Positions are J2000, no proper motion.
 Depends on astro.dso_catalog_binary; astro.core / astro.numpy_engine / astro.constellations load lazily.
 """
 import bisect
@@ -14,6 +15,7 @@ from astro.dso_catalog_binary import DsoCatalogBinary
 MATCH_DEG = 0.1
 CELLS = round(360.0 / MATCH_DEG)  # RA grid cells, so a neighbour across 0/360 deg is found
 BINARY_DIR = "binary"
+MESSIER_FILE = "messier.awds"
 # (deepest magnitude the file covers, file): the shallowest file that is deep enough is loaded
 FILES = ((6.0, "dsos.6.awds"), (14.0, "dsos.14.awds"))
 KIND_OF = {"g": "GX", "gg": "GX", "s": "GX", "s0": "GX", "sd": "GX", "i": "GX", "e": "GX", "oc": "OC", "gc": "GC",
@@ -35,9 +37,10 @@ def rows_from(records):
 
 
 class DsoSet:
-    """Rows sorted by magnitude (a limit is a prefix), de-duplicated by position against `named` and against each other."""
+    """Rows sorted by magnitude (a limit is a prefix), de-duplicated by position against `named`, `first` and each other.
+    `first` rows go in before the rest, so they win a duplicate whatever the magnitudes say."""
 
-    def __init__(self, rows, named=()):
+    def __init__(self, rows, named=(), first=()):
         grid, kept = {}, []
 
         def near(ra, dec):
@@ -55,13 +58,14 @@ class DsoSet:
 
         for ra, dec in named:
             add(ra % 360.0, dec)
-        for row in sorted(rows, key=lambda r: r["mag"]):
+        for row in list(first) + sorted(rows, key=lambda r: r["mag"]):
             if near(row["ra"], row["dec"]):
                 continue
             add(row["ra"], row["dec"])
             kept.append(row)
+        kept.sort(key=lambda r: r["mag"])
         self.rows, self.mags = kept, [r["mag"] for r in kept]
-        self.n_skipped = len(rows) - len(kept)
+        self.n_skipped = len(rows) + len(first) - len(kept)
 
     def visible(self, jd, lat, lon, mag_limit):
         """[(alt, az, row)] for objects up to mag_limit above the horizon."""
@@ -79,16 +83,18 @@ EMPTY = DsoSet([])
 _CACHE = {}
 
 
+def _file_rows(directory, name):
+    path = os.path.join(directory, BINARY_DIR, name)
+    return rows_from(DsoCatalogBinary(path))[0] if os.path.exists(path) else []
+
+
 def load_set(name, directory=None, named=()):
-    """Missing file -> EMPTY (not an error). Corrupt file -> ValueError."""
+    """Messier + the named depth file. Both missing -> EMPTY (not an error). Corrupt file -> ValueError."""
     if directory is None:
         from astro.constellations import data_dir
         directory = data_dir()
-    path = os.path.join(directory, BINARY_DIR, name)
-    if not os.path.exists(path):
-        return EMPTY
-    rows, _dropped = rows_from(DsoCatalogBinary(path))
-    return DsoSet(rows, named)
+    messier, rows = _file_rows(directory, MESSIER_FILE), _file_rows(directory, name)
+    return DsoSet(rows, named, first=messier) if (rows or messier) else EMPTY
 
 
 def get_dsos(named=(), mag_limit=9.0):

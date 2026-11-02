@@ -21,7 +21,7 @@ from gui.theme import DEEP, PLANET_COLORS
 from mathutil import clamp, rad
 from weather.analysis import rank_targets
 from astro.sky_style import bv_color, layer_colors, moon_color, moon_phase_spans, sky_colors
-from astro.stars import get_stars
+from astro.stars import get_names as get_star_names, get_stars
 
 ZOOM_MAX = 8.0
 # Wikipedia titles that differ from the catalog name (the plain name is a disambiguation page or another article)
@@ -70,44 +70,48 @@ class SkyPage:
         self.wiki_req, self.wiki_cache, self.wiki_url = 0, {}, ""
         page.grid_columnconfigure(0, weight=3)  # the chart takes the spare width, the info column keeps a readable minimum
         page.grid_columnconfigure(1, weight=1, minsize=380)
-        page.grid_rowconfigure(2, weight=1)
+        page.grid_rowconfigure(3, weight=1)
         ctrl = qt.Frame(page, fg_color="transparent")
         ctrl.grid(row=0, column=0, columnspan=2, sticky="ew", padx=24, pady=(0, 2))
         self.lbl_skytime = qt.Label(ctrl, text="", font=self.f_h2, width=210, anchor="w")
         self.lbl_skytime.pack(side="left")
-        self.sky_slider = qt.Slider(ctrl, from_=-3, to=36, number_of_steps=156, width=360, command=self.on_sky_slider)
+        self.sky_slider = qt.Slider(ctrl, from_=-3, to=36, number_of_steps=156, width=300, command=self.on_sky_slider)
         self.sky_slider.set(0)
         self.sky_slider.pack(side="left", padx=10)
         qt.Button(ctrl, text="Now", width=60, font=self.f_ui, command=self.sky_now).pack(side="left")
         for text, f in (("-", 1 / 1.5), ("+", 1.5)):
             qt.Button(ctrl, text=text, width=34, font=self.f_ui, command=lambda f=f: self.sky_zoom_step(f)).pack(side="left", padx=(8, 0))
         qt.Button(ctrl, text="Fit", width=44, font=self.f_ui, command=self.sky_fit).pack(side="left", padx=(8, 0))
+        opts = qt.Frame(page, fg_color="transparent")
+        opts.grid(row=1, column=0, columnspan=2, sticky="ew", padx=24, pady=(0, 2))
         for key, text in (("constellation_lines", "Lines"), ("constellation_names", "Names")):
             var = qt.BoolVar(value=bool(self.cfg["sky"][key]))
-            qt.Switch(ctrl, text=text, variable=var, font=self.f_small,
+            qt.Switch(opts, text=text, variable=var, font=self.f_small,
         command=lambda k=key, v=var: self.on_sky_layer(k, v.get())).pack(side="left", padx=(12, 0))
         self.lbl_skyinfo = qt.Label(page, text="", font=self.f_small, text_color="#8a93a6", anchor="w")
-        qt.Label(ctrl, text="Stars", font=self.f_small).pack(side="left", padx=(12, 4))
+        qt.Label(opts, text="Stars", font=self.f_small).pack(side="left", padx=(12, 4))
         sl = qt.Slider(
-            ctrl,
+            opts,
             from_=0,
-            to=6,
-            number_of_steps=12,
+            to=8,
+            number_of_steps=80,
             width=110,
             command=self.on_star_limit,
         )
-        sl.set(float(self.cfg["sky"].get("star_mag_limit", 5.0)))
+        self.star_slider = sl
+        sl.set(float(self.cfg["sky"].get("star_mag_limit", 5.6)))
         sl.pack(side="left")
-        self.lbl_skyinfo.grid(row=1, column=0, columnspan=2, sticky="w", padx=26, pady=(0, 4))
+        self.lbl_skyinfo.setSizePolicy(qt.QSizePolicy.Policy.Ignored, qt.QSizePolicy.Policy.Fixed)  # its text changes with time: must not resize the chart
+        self.lbl_skyinfo.grid(row=2, column=0, columnspan=2, sticky="ew", padx=26, pady=(0, 4))
         self.sky_canvas = qt.Canvas(page, width=380, height=380, bg="#0a0d18", highlightthickness=0)
-        self.sky_canvas.grid(row=2, column=0, sticky="nsew", padx=(24, 8), pady=(0, 14))
+        self.sky_canvas.grid(row=3, column=0, sticky="nsew", padx=(24, 8), pady=(0, 14))
         self.sky_canvas.bind("<Configure>", self.on_sky_resize)
         self.sky_canvas.bind("<MouseWheel>", self.on_sky_wheel)
         self.sky_canvas.bind("<ButtonPress-1>", self.on_sky_press)
         self.sky_canvas.bind("<B1-Motion>", self.on_sky_drag)
         self.sky_canvas.bind("<ButtonRelease-1>", self.on_sky_release)
         right = qt.Frame(page, fg_color="transparent")
-        right.grid(row=2, column=1, sticky="nsew", padx=(6, 24), pady=(0, 14))
+        right.grid(row=3, column=1, sticky="nsew", padx=(6, 24), pady=(0, 14))
         right.grid_columnconfigure(0, weight=1)
         right.grid_rowconfigure(2, weight=1)
         self.box_info = qt.TextBox(right, height=250, font=self.f_mono, fg_color=DEEP, state="disabled", wrap="word")
@@ -200,6 +204,13 @@ class SkyPage:
         self._star_save = self.after(
             400, lambda: save_config(self.cfg)
         )
+
+    def sky_set_star_limit(self, v):
+        """Bortle changed: the chart shows stars down to that sky's naked-eye limit."""
+        self.cfg["sky"]["star_mag_limit"] = v
+        if "sky" in self.built:
+            self.star_slider.set(v)
+            self.sky_kick()
 
     def sky_clamp_pan(self):
         w, h, cx, cy, R = self.sky_geometry()
@@ -343,7 +354,7 @@ class SkyPage:
         c.delete("all")
         W, H, cx, cy, R = self.sky_geometry()
         z, (pan_x, pan_y) = self.sky_zoom, self.sky_pan
-        fs = clamp(R / 282.0, 0.85, 1.6)  # markers and fonts follow the chart size
+        fs = 1.0  # fixed pixel sizes: markers and fonts must not grow with the window
         font = lambda n, bold=False: ("Segoe UI", max(7, round(n * fs))) + (("bold",) if bold else ())
         ox, oy, Rz = cx + pan_x, cy + pan_y, R * z  # dome centre and radius on screen
         loc = self.cfg["location"]
@@ -405,28 +416,40 @@ class SkyPage:
         cap = self.analysis["tonight"]["cap"] if self.analysis else 2 * ap_eff
         state = self._sky_state(ts, jd, lat, lon, ap_eff, nelm, combos, cap)
         s_alts, s_azs = state["stars"]
+        name_lim = 1.3 + 1.5 * (z - 1.0)  # faintest star whose name is drawn: 1.3 at fit, ~2.8 at 2x, ~4.3 at 3x
         mag_lim = clamp(
-            float(self.cfg["sky"].get("star_mag_limit", 5.0)),
+            float(self.cfg["sky"].get("star_mag_limit", 5.6)),
             0.0,
-            6.0,
+            8.0,
         )
         if mag_lim > 0:
             fset, ferr = get_stars(
-                [(h * 15.0, d) for _n, h, d, _m in BRIGHT_STARS]
+                [(h * 15.0, d) for _n, h, d, _m in BRIGHT_STARS],
+                mag_lim,
             )
             if ferr and ferr != getattr(self, "_star_err", None):
                 self._star_err = ferr
                 log_error(ferr)
 
-            for alt, az, mag, bv in fset.visible(jd, lat, lon, mag_lim):
+            skey = (ts, lat, lon, mag_lim, id(fset))  # pan, zoom and toggles reuse the last above-horizon list
+            if getattr(self, "_star_vis", (None,))[0] != skey:
+                self._star_vis = (skey, fset.visible(jd, lat, lon, mag_lim))
+            snames = get_star_names() if z >= 2.0 else {}
+            x_lo, x_hi, y_lo, y_hi = -20.0, W + 20.0, -20.0, H + 20.0
+            for alt, az, mag, bv, hip in self._star_vis[1]:
                 x, y = project(alt, az)
-                if vis(x, y):
-                    r = max(0.8, 2.6 - 0.45 * mag) * fs
-                    c.create_oval(
-                        x - r, y - r, x + r, y + r,
-                        fill=bv_color(bv),
-                        outline="",
-                    )
+                if x < x_lo or x > x_hi or y < y_lo or y > y_hi:
+                    continue  # off screen: no canvas item at all
+                r = max(0.8, 2.6 - 0.45 * mag) * fs
+                c.create_oval(x - r, y - r, x + r, y + r, fill=bv_color(bv), outline="")
+                if mag <= name_lim:
+                    nm = snames.get(str(hip))
+                    if nm:
+                        c.create_text(x + r + 3, y, text=nm, anchor="w", fill="#8e9bc4", font=font(8))
+        star_note = ""
+        if mag_lim > 0:
+            top = fset.mags[-1] if fset.mags else 0.0
+            star_note = f"   stars {len(self._star_vis[1])} (to mag {min(mag_lim, top):.1f}, {fset.level or 'no star file'})"
         for (name, ra_h, dec, mag), alt, az in zip(BRIGHT_STARS, s_alts, s_azs):
             if alt <= 0:
                 continue
@@ -435,7 +458,7 @@ class SkyPage:
                 continue
             r = max(1.4, 3.3 - 0.85 * mag) * fs
             c.create_oval(x - r, y - r, x + r, y + r, fill="#e9eeff", outline="")
-            if mag < 1.3 or z >= 2.0:
+            if mag <= name_lim:
                 c.create_text(x + r + 3, y, text=name, anchor="w", fill="#8e9bc4", font=font(8))
             hits.append((x, y, max(8.0, r + 4), ("star", name), (name, ra_h, dec, mag, alt, az)))
 
@@ -501,7 +524,7 @@ class SkyPage:
         tz = timezone(timedelta(seconds=off))
         self.lbl_skytime.configure(text=datetime.fromtimestamp(ts, tz).strftime("%a %d %b  %H:%M"))
         self.lbl_skyinfo.configure(text=f"sun {sun_alt:+.0f} deg   Moon {mi['alt']:+.0f} deg, {mi['illum'] * 100:.0f}% lit   "
-                                        f"green=easy yellow=moderate orange=hard in your scope   zoom {z:.1f}x")
+                                        f"green=easy yellow=moderate orange=hard in your scope   zoom {z:.1f}x{star_note}")
 
         if not table:
             return
