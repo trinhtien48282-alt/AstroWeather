@@ -12,6 +12,7 @@ from datetime import datetime
 from gui import qt
 
 from astro.numpy_engine import apply_perf
+from astro.sun_moon import sun_altitude
 from config import CACHE_PATH, CONFIG_DIR, load_config, log_error
 from gui.altitude_graph import AltitudeGraph
 from gui.calculators_page import CalculatorsPage
@@ -19,7 +20,7 @@ from gui.forecast_page import ForecastPage
 from gui.planner_page import PlannerPage
 from gui.settings_page import SettingsPage
 from gui.sky_page import SkyPage
-from gui.theme import CARD
+from gui.theme import CARD, tonight_gradient_colors
 from gui.tonight_page import TonightPage
 from weather.analysis import analyze
 from weather.api import fetch_weather
@@ -31,13 +32,15 @@ from weather.geocoding import geocode
 class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage, AltitudeGraph, SettingsPage, qt.AppWindow):
     def __init__(self):
         super().__init__()
-        icon_path = os.path.join(
-    getattr(sys, "_MEIPASS", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-    "assets",
-    "astroweather.ico",
-)
+        base_dir = getattr(
+            sys,
+            "_MEIPASS",
+            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+        )
+        icon_path = os.path.join(base_dir, "assets", "astroweather.ico")
         self.iconbitmap(icon_path)
         self.cfg = load_config()
+        qt.set_system_font(bool(self.cfg.get("system_font", False)))
         apply_perf(self.cfg)
         self.events = queue.Queue()
         self.analysis = None
@@ -66,6 +69,7 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
         self.load_cache()
         self.after(150, self.pump)
         self.after(300, self.refresh)
+        self.update_sky_gradient()
         self.after(60000, self.tick)
 
     def build_ui(self):
@@ -89,16 +93,21 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
         content.grid(row=0, column=1, sticky="nsew")
         content.grid_columnconfigure(0, weight=1)
         content.grid_rowconfigure(1, weight=1)
+        content.setObjectName("aw_content_area")
+        content.setAttribute(qt.Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.content_area = content
+        self._sky_grad = None
         bar = qt.Frame(content, fg_color="transparent")
-        bar.grid(row=0, column=0, sticky="ew", padx=24, pady=(16, 2))
-        self.lbl_loc = qt.Label(bar, text="", font=self.f_h2)
+        bar.grid(row=0, column=0, sticky="ew", padx=24, pady=(12, 4))
+        self.lbl_loc = qt.Label(bar, text="", font=self.f_h2, text_color="#f0f4ff")
         self.lbl_loc.pack(side="left")
         self.btn_refresh = qt.Button(bar, text="Refresh", width=90, font=self.f_ui, command=self.refresh)
         self.btn_refresh.pack(side="right")
-        self.lbl_status = qt.Label(bar, text="", font=self.f_small, text_color="#8a93a6")
+        self.lbl_status = qt.Label(bar, text="", font=self.f_small, text_color="#d6e0f5")
         self.lbl_status.pack(side="right", padx=12)
 
         host = qt.PageStack(content)
+        host.setStyleSheet("QStackedWidget{background:transparent;}")
         host.grid(row=1, column=0, sticky="nsew")
         self.page_stack = host
         self.pages, self.builders, self.built = {}, {}, set()  # a page is built on its first visit: see show_page
@@ -107,7 +116,24 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
             page = qt.Frame(fg_color="transparent")
             host.addWidget(page)
             self.pages[key], self.builders[key] = page, builder
+        self.update_sky_gradient()
         self.show_page("tonight")
+
+    def update_sky_gradient(self, ts=None):
+        """Apply the time-of-day sky gradient across the main content area (every tab)."""
+        loc = self.cfg["location"]
+        alt = sun_altitude(time.time() if ts is None else ts, float(loc["lat"]), float(loc["lon"]))
+        pair = tonight_gradient_colors(alt)
+        if pair == getattr(self, "_sky_grad", None):
+            return
+        self._sky_grad = pair
+        self._tonight_grad = pair
+        top_hex, bot_hex = pair
+        css = f"background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 {top_hex},stop:1 {bot_hex});"
+        if hasattr(self, "content_area"):
+            self.content_area.setStyleSheet(f"QFrame#aw_content_area{{{css}}}")
+        if hasattr(self, "tonight_page"):
+            self.tonight_page.setStyleSheet(f"QFrame#aw_tonight_page{{{css}}}")
 
     def show_page(self, key):
         if key not in self.built:  # building a page costs hundreds of ms, so only pay it when it is opened
@@ -121,6 +147,7 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
             b.configure(fg_color="#232a36" if k == key else "transparent")
         if key == "sky":
             self.dirty.add("sky")
+        self.update_sky_gradient()
         self.flush_dirty()
 
     def flush_dirty(self):
@@ -139,11 +166,11 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
         loc = self.cfg["location"]
         self.lbl_loc.configure(text=f"{loc['name']}   ({loc['lat']:.3f}, {loc['lon']:.3f})")
 
-    def card(self, parent, title=None, pady=6):
-        f = qt.Frame(parent, fg_color=CARD, corner_radius=12)
-        f.pack(fill="x", padx=6, pady=pady)
+    def card(self, parent, title=None, pady=4):
+        f = qt.Frame(parent, fg_color=CARD, corner_radius=10)
+        f.pack(fill="x", padx=4, pady=pady)
         if title:
-            qt.Label(f, text=title, font=self.f_h2).pack(anchor="w", padx=16, pady=(12, 4))
+            qt.Label(f, text=title, font=self.f_h2).pack(anchor="w", padx=14, pady=(8, 3))
         return f
 
     def set_text(self, box, text):
@@ -205,6 +232,7 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
         mins = max(10, int(self.cfg.get("auto_refresh_min", 30)))
         if time.time() - max(self.analysis["fetched"] if self.analysis else 0, self.last_try) > mins * 60:
             self.refresh()
+        self.update_sky_gradient()
         self.after(60000, self.tick)
 
     def pump(self):
@@ -256,6 +284,31 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
             new = analyze(a["wx"], a["aq"], self.cfg, time.time())
             new["fetched"] = a["fetched"]
             self.apply_analysis(new, self.lbl_status.cget("text"))
+
+    def apply_font_setting(self, redraw=True):
+        old_ui, old_mono = qt.font_families()
+        ui_fam, mono_fam = qt.set_system_font(bool(self.cfg.get("system_font", False)))
+        for f in (self.f_title, self.f_h2, self.f_ui, self.f_small, self.f_big):
+            f.setFamily(ui_fam)
+        for f in (self.f_mono, self.f_mono_s):
+            f.setFamily(mono_fam)
+        if not redraw:
+            return
+        for w in self.findChildren(qt.QWidget):
+            wf = w.font()
+            fam = wf.family()
+            if fam in (old_mono, qt.APP_MONO_FONT):
+                wf.setFamily(mono_fam)
+                w.setFont(wf)
+            elif fam in (old_ui, qt.APP_UI_FONT):
+                wf.setFamily(ui_fam)
+                w.setFont(wf)
+        if "tonight" in getattr(self, "built", ()):
+            tn = (self.analysis or {}).get("tonight") or {}
+            self.draw_gauge(self.g_dso, tn.get("dso"), "Deep-sky score")
+            self.draw_gauge(self.g_pl, tn.get("planet"), "Planetary score")
+        self.dirty |= {"forecast", "sky", "planner"}
+        self.flush_dirty()
 
     def apply_analysis(self, a, status):
         self.analysis = a

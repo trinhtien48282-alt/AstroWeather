@@ -8,7 +8,10 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for _p in (ROOT, os.path.join(ROOT, "src")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from astro import dso_catalog_binary as dso  # noqa: E402
 
@@ -113,11 +116,10 @@ class AwdsFormat(Base):
             c["a"]
 
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA = os.path.join(ROOT, "data")
+DATA = os.path.join(ROOT, "src", "data")
 
 
-@unittest.skipUnless(os.path.isdir(os.path.join(DATA, "binary")), "data/binary not present")
+@unittest.skipUnless(os.path.isdir(os.path.join(DATA, "binary")), "src/data/binary not present")
 class RealDataVsJson(unittest.TestCase):
     """Independent check of the generated files against the source GeoJSON (counts, order, coordinates, 999, NaN)."""
 

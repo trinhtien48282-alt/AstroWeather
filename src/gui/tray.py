@@ -1,3 +1,4 @@
+import sys
 import threading
 from pathlib import Path
 
@@ -6,7 +7,8 @@ from PIL import Image
 
 
 def start_tray(on_show, on_quit):
-    icon_path = Path(__file__).resolve().parent.parent / "assets" / "astroweather.ico"
+    base_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent.parent))
+    icon_path = base_dir / "assets" / "astroweather.ico"
     image = Image.open(icon_path).convert("RGBA")
 
     icon = pystray.Icon(

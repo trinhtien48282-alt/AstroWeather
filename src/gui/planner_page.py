@@ -200,10 +200,10 @@ class PlannerPage:
         r, off = self.plan["rows"][self.plan_sel], self.plan["offset"]
         ap = float(self.cfg["scope"]["aperture"])
         kind = KIND_NAMES.get(r["kind"], "Planet" if r["kind"] == "PL" else "Moon")
-        sym = {"good": "+", "info": "-", "warn": "!", "bad": "x"}
+        sym = {"good": "✓", "info": "•", "warn": "!", "bad": "✕"}
         lines = [f"{r['id']}  {r['name']}   [{kind}]",
-                 f"Score {r['score']:.0f}/100    best at {fmt_clock(r['best_ts'], off)}    {r['rating']} in {ap:.0f} mm", ""]
-        lines += [f"{sym[lv]} {tx}" for lv, tx in r["reasons"]]
+                 f"Score {r['score']:.0f}/100  ·  best at {fmt_clock(r['best_ts'], off)}  ·  {r['rating']} in {ap:.0f} mm", ""]
+        lines += [f" {sym[lv]}  {tx}" for lv, tx in r["reasons"]]
         v = r["view"]
         if v:
             lines += ["", f"Eyepiece: {v['label']} = {v['mag']:.0f}x, {v['tfov'] * 60:.0f}' field, exit pupil {v['pupil']:.1f} mm",

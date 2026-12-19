@@ -21,6 +21,7 @@ Honest note: no free service gives a true "seeing" forecast, so Seeing and
 Transparency here are scientifically-motivated proxies (jet-stream wind, ground wind,
 thermal change, CAPE / aerosols, humidity, visibility). See Settings > How scores work.
 """
+import os
 import sys
 import traceback
 
@@ -28,6 +29,10 @@ from PySide6.QtWidgets import QApplication
 
 if sys.version_info < (3, 12):  # the GUI code uses 3.12-only f-string syntax
     sys.exit("AstroWeather needs Python 3.12 or newer.")
+
+_SRC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "src")
+if os.path.isdir(_SRC_DIR) and _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
 
 from config import log_error
 from gui.app import AstroApp

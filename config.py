@@ -16,6 +16,7 @@ LOG_PATH = os.path.join(CONFIG_DIR, "error.log")
 DEFAULT_CONFIG = {
     "location": {"name": "Ca Mau, Vietnam", "lat": 9.1769, "lon": 105.1524},
     "units": {"temp": "C", "wind": "km/h"},
+    "system_font": False,
     "bortle": 5,
     "auto_refresh_min": 30,
     "perf": {"numpy": True, "astropy": False},

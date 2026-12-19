@@ -14,8 +14,8 @@ WITH_ASTROPY = os.environ.get("ASTROWEATHER_WITH_ASTROPY") == "1"
 CONSOLE = os.environ.get("ASTROWEATHER_CONSOLE") == "1"
 
 datas = [(os.path.join(SPECPATH, "assets"), "assets")]
-if os.path.isdir(os.path.join(SPECPATH, "data")):
-    datas.append((os.path.join(SPECPATH, "data"), "data"))
+if os.path.isdir(os.path.join(SPECPATH, "src", "data")):
+    datas.append((os.path.join(SPECPATH, "src", "data"), "data"))
 binaries = []
 hiddenimports = []
 excludes = []
@@ -31,7 +31,7 @@ else:
 
 a = Analysis(
     [os.path.join(SPECPATH, "main.py")],
-    pathex=[SPECPATH],
+    pathex=[SPECPATH, os.path.join(SPECPATH, "src")],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,

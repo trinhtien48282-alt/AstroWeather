@@ -1,6 +1,12 @@
 """Basic offscreen Qt startup and navigation check."""
 import os
+import sys
 import unittest
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for _p in (_ROOT, os.path.join(_ROOT, "src")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -89,6 +95,71 @@ class WidgetLifecycleTests(unittest.TestCase):
         for w in parent.winfo_children():
             w.destroy()
         self.assertEqual(len(parent.winfo_children()), 0)
+
+    def test_system_font_toggle(self):
+        import tempfile
+        import config
+        from gui import qt
+
+        with tempfile.TemporaryDirectory() as d:
+            old = (config.CONFIG_DIR, config.CONFIG_PATH)
+            config.CONFIG_DIR, config.CONFIG_PATH = d, os.path.join(d, "config.json")
+            try:
+                window = AstroApp()
+                try:
+                    window.show_page("settings")
+                    self.assertFalse(window.cfg["system_font"])
+                    self.assertEqual(window.f_ui.family(), qt.APP_UI_FONT)
+                    self.assertEqual(window.f_mono.family(), qt.APP_MONO_FONT)
+
+                    window.var_sysfont.set(True)
+                    window.on_font_toggle()
+                    sys_ui, sys_mono = qt.font_families(True)
+                    self.assertTrue(window.cfg["system_font"])
+                    self.assertEqual(window.f_ui.family(), sys_ui)
+                    self.assertEqual(window.f_mono.family(), sys_mono)
+                    self.assertEqual(window.lbl_loc.font().family(), sys_ui)
+                    self.assertEqual(qt._font(("Segoe UI", 10)).family(), sys_ui)
+
+                    window.var_sysfont.set(False)
+                    window.on_font_toggle()
+                    self.assertFalse(window.cfg["system_font"])
+                    self.assertEqual(window.f_ui.family(), qt.APP_UI_FONT)
+                    self.assertEqual(window.f_mono.family(), qt.APP_MONO_FONT)
+                    self.assertEqual(window.lbl_loc.font().family(), qt.APP_UI_FONT)
+                    self.assertEqual(qt._font(("Segoe UI", 10)).family(), qt.APP_UI_FONT)
+                finally:
+                    qt.set_system_font(False)
+                    window.close()
+            finally:
+                config.CONFIG_DIR, config.CONFIG_PATH = old
+
+    def test_tonight_time_gradient(self):
+        from datetime import datetime, timezone
+        from gui.theme import tonight_gradient_colors
+
+        day_top, day_bot = tonight_gradient_colors(45.0)
+        night_top, night_bot = tonight_gradient_colors(-25.0)
+        self.assertNotEqual((day_top, day_bot), (night_top, night_bot))
+        # Day gradient is a brighter blue than night gradient
+        self.assertGreater(int(day_top[5:7], 16), int(night_top[5:7], 16))
+
+        window = AstroApp()
+        try:
+            window.cfg["location"] = {"name": "Equator", "lat": 0.0, "lon": 0.0}
+            noon_utc = datetime(2026, 3, 20, 12, 0, tzinfo=timezone.utc).timestamp()
+            midnight_utc = datetime(2026, 3, 20, 0, 0, tzinfo=timezone.utc).timestamp()
+
+            window.update_tonight_gradient(ts=noon_utc)
+            self.assertEqual(window._tonight_grad, (day_top, day_bot))
+            self.assertIn("qlineargradient", window.tonight_page.styleSheet())
+            self.assertIn(day_top, window.tonight_page.styleSheet())
+
+            window.update_tonight_gradient(ts=midnight_utc)
+            self.assertEqual(window._tonight_grad, (night_top, night_bot))
+            self.assertIn(night_top, window.tonight_page.styleSheet())
+        finally:
+            window.close()
 
 
 if __name__ == "__main__":

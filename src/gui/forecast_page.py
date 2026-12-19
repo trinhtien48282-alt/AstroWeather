@@ -16,10 +16,10 @@ class ForecastPage:
         page.grid_columnconfigure(0, weight=1)
         page.grid_rowconfigure(1, weight=1)
         qt.Label(page, text="Hour-by-hour (local time). Click a column for full details.   "
-                                "Green = good for observing, red = bad.", font=self.f_small, text_color="#8a93a6").grid(
-            row=0, column=0, sticky="w", padx=26, pady=(2, 4))
-        wrap = qt.Frame(page, fg_color=CARD, corner_radius=12)
-        wrap.grid(row=1, column=0, sticky="nsew", padx=24, pady=(0, 8))
+                                "Green = good for observing, red = bad.", font=self.f_small, text_color="#e2e8f6").grid(
+            row=0, column=0, sticky="w", padx=20, pady=(2, 4))
+        wrap = qt.Frame(page, fg_color=CARD, corner_radius=10)
+        wrap.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 6))
         wrap.grid_columnconfigure(1, weight=1)
         wrap.grid_rowconfigure(0, weight=0)
         h = HDR + len(HEAT_ROWS) * RH
@@ -32,8 +32,8 @@ class ForecastPage:
         self.hm_data.configure(xscrollcommand=sb.set)
         self.hm_data.bind("<Button-1>", self.on_heat_click)
         self.hm_data.bind("<MouseWheel>", lambda e: self.hm_data.xview_scroll(-3 if e.delta > 0 else 3, "units"))
-        self.box_detail = qt.TextBox(page, height=180, font=self.f_mono, fg_color=DEEP, state="disabled")
-        self.box_detail.grid(row=2, column=0, sticky="ew", padx=24, pady=(0, 14))
+        self.box_detail = qt.TextBox(page, height=155, font=self.f_mono, fg_color=DEEP, state="disabled")
+        self.box_detail.grid(row=2, column=0, sticky="ew", padx=16, pady=(0, 10))
         self.set_text(self.box_detail, "Click an hour above to see every value for it.")
 
     def cell(self, h, kind):

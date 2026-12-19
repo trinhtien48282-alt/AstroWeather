@@ -5,7 +5,13 @@ ghost margin boxes, invisible-until-placed, exact widths, column minsize, Slider
 Run: uv run pytest tests/test_gui_layout.py -v
 """
 import os
+import sys
 import unittest
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for _p in (_ROOT, os.path.join(_ROOT, "src")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -119,12 +125,12 @@ class AppLevel(unittest.TestCase):
             self.assertGreater(w.lbl_loc.sizeHint().height(), w.lbl_status.sizeHint().height())
             # sidebar keeps its 190 px
             self.assertEqual(w.nav["tonight"].parentWidget().width(), 190)
-            # gauges keep 230x200 when the window grows
+            # gauges keep 188x162 when the window grows
             w.show_page("tonight")
             w.resize(1600, 900)
             self.app.processEvents()
-            self.assertEqual((w.g_dso.width(), w.g_dso.height()), (230, 200))
-            self.assertEqual((w.g_pl.width(), w.g_pl.height()), (230, 200))
+            self.assertEqual((w.g_dso.width(), w.g_dso.height()), (188, 162))
+            self.assertEqual((w.g_pl.width(), w.g_pl.height()), (188, 162))
         finally:
             w.close()
             self.app.processEvents()

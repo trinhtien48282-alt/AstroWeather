@@ -30,29 +30,83 @@ WIKI_TITLES = {"Mercury": ["Mercury (planet)"], "Castor": ["Castor (star)"], "Po
                "Hadar": ["Beta Centauri"], "Eps Lyr": ["Epsilon Lyrae"]}
 
 
-SKY_LEGEND = (
-    "READING THE CHART\n"
-    "Looking up: the centre is the zenith, the rim is the horizon. N top, S bottom, E left, W right.\n"
-    "Dashed rings: altitude 30 and 60 deg. Background: bright blue = day, then darker for civil, nautical and astronomical "
-    "twilight, black = Sun below -18 deg.\n\n"
-    "SYMBOLS\n"
-    "White dot       star (bigger = brighter). Name shown for mag < 1.3, or for all when zoomed 2x or more.\n"
-    "Marker          deep-sky object or double star from the catalog. Its colour is the rating in your scope:\n"
-    "                green Easy, yellow Moderate, orange Hard, grey Beyond. Shape: circle = cluster, diamond = galaxy, square = other. Click one "
-    "to read its type.\n"
-    "Coloured disc  planet, with its name. Size follows brightness.\n"
-    "Pale disc       Moon, with the percent of the disc lit.\n"
-    "Yellow disc     Sun. Never view it without a certified solar filter.\n"
-    "White ring      the object you selected. Click empty sky to clear it.\n\n"
-    "NOTATION\n"
-    "Alt             altitude, degrees above the horizon (0 horizon, 90 zenith).\n"
-    "Az              azimuth, degrees from north through east (N 0, E 90, S 180, W 270).\n"
-    "mag             magnitude: smaller is brighter. A margin of +2 mag means 2 mag brighter than your scope's limit.\n"
-    "Rating          Easy margin >= 3, Moderate >= 1.2, Hard >= 0, Beyond < 0 (estimate for your aperture, Bortle class and Moon).\n"
-    "Moon column     separation from the Moon in degrees / magnitudes of sky limit lost to its glare.\n"
-    "RA, Dec         right ascension and declination, J2000.\n"
-    "Units           ' arcminute, \" arcsecond, d degrees, x magnification.\n"
-)
+SKY_LEGEND_HTML = """
+<div style="font-size:12px; color:#d0d4dc; line-height:1.45;">
+  <p style="margin:0 0 6px 0; color:#5ec8ff; font-weight:bold; font-size:13px;">READING THE CHART</p>
+  <p style="margin:0 0 10px 0;">
+    Looking straight up: the <b>centre</b> is the zenith (90&deg;) and the <b>rim</b> is the horizon (0&deg;).
+    Cardinal directions: <b>N</b> top, <b>S</b> bottom, <b>E</b> left, <b>W</b> right.
+    Dashed rings mark <b>30&deg;</b> and <b>60&deg;</b> altitude.
+  </p>
+
+  <p style="margin:10px 0 6px 0; color:#5ec8ff; font-weight:bold; font-size:13px;">SKY BACKGROUND</p>
+  <p style="margin:0 0 10px 0;">
+    Smooth gradient based on Sun altitude: bright blue by day, warm orange/violet during civil &amp; nautical twilight,
+    and deep dark blue when the Sun is below &minus;18&deg; (astronomical night).
+  </p>
+
+  <p style="margin:10px 0 6px 0; color:#5ec8ff; font-weight:bold; font-size:13px;">SYMBOLS</p>
+  <table cellspacing="0" cellpadding="3" style="width:100%; border-collapse:collapse; margin-bottom:10px;">
+    <tr>
+      <td style="width:74px; vertical-align:top; white-space:nowrap;">
+        <span style="color:#9bb0ff;">&#9679;</span>
+        <span style="color:#fff4ea;">&#9679;</span>
+        <span style="color:#ffbe78;">&#9679;</span>
+      </td>
+      <td>
+        <b>Stars</b> &mdash; size follows magnitude; tint follows B&minus;V colour index (blue-white hot stars to warm orange giants).
+        Name threshold scales smoothly with zoom (mag &le; 1.3 at 1x, ~2.8 at 2x, ~4.3 at 3x).
+      </td>
+    </tr>
+    <tr>
+      <td style="vertical-align:top; color:#8fa3c8;">&#9675; &#9671; &#9633;</td>
+      <td>
+        <b>Deep-sky &amp; doubles</b> &mdash; <b>&#9675;</b> cluster, <b>&#9671;</b> galaxy, <b>&#9633;</b> nebula / other.
+        Click any marker for details. Colour shows visibility in your scope:
+        <span style="color:#4cc38a; font-weight:bold;">Easy</span> &middot;
+        <span style="color:#e0b84c; font-weight:bold;">Moderate</span> &middot;
+        <span style="color:#d98a52; font-weight:bold;">Hard</span> &middot;
+        <span style="color:#6b7390; font-weight:bold;">Beyond</span>.
+      </td>
+    </tr>
+    <tr>
+      <td style="vertical-align:top; color:#f0d9a8; font-weight:bold;">&#9679; Planet</td>
+      <td>Coloured disc with name; apparent size scales with brightness.</td>
+    </tr>
+    <tr>
+      <td style="vertical-align:top; color:#ece6c8; font-weight:bold;">&#9790; Moon</td>
+      <td>Rendered with illuminated phase and orientation facing the Sun, reddened near the horizon.</td>
+    </tr>
+    <tr>
+      <td style="vertical-align:top; color:#ffd34a; font-weight:bold;">&#9728; Sun</td>
+      <td><span style="color:#ffe08a;">Never view without a certified solar filter.</span></td>
+    </tr>
+    <tr>
+      <td style="vertical-align:top; color:#ffffff; font-weight:bold;">&#9711; Ring</td>
+      <td>Currently selected object. Click empty sky to clear.</td>
+    </tr>
+  </table>
+
+  <p style="margin:10px 0 6px 0; color:#5ec8ff; font-weight:bold; font-size:13px;">CONTROLS</p>
+  <p style="margin:0 0 10px 0;">
+    <b>Mouse wheel</b> &mdash; smooth zoom toward cursor (1x&ndash;8x) &nbsp;&bull;&nbsp;
+    <b>Drag</b> &mdash; pan when zoomed in &nbsp;&bull;&nbsp;
+    <b>Fit</b> &mdash; smoothly reset view &nbsp;&bull;&nbsp;
+    <b>Lines / Names</b> &mdash; toggle constellation figures &amp; labels &nbsp;&bull;&nbsp;
+    <b>Stars slider</b> &mdash; faintest catalogue magnitude drawn.
+  </p>
+
+  <p style="margin:10px 0 6px 0; color:#5ec8ff; font-weight:bold; font-size:13px;">NOTATION</p>
+  <table cellspacing="0" cellpadding="2" style="width:100%; border-collapse:collapse;">
+    <tr><td style="width:74px; color:#8fa3c8;"><b>Alt / Az</b></td><td>Altitude above horizon (0&ndash;90&deg;) and azimuth from north through east (N 0, E 90, S 180, W 270).</td></tr>
+    <tr><td style="color:#8fa3c8;"><b>mag</b></td><td>Apparent magnitude (smaller is brighter). Margin = how much brighter than your scope's limit.</td></tr>
+    <tr><td style="color:#8fa3c8;"><b>Rating</b></td><td>Easy (&ge; +3), Moderate (&ge; +1.2), Hard (&ge; 0), Beyond (&lt; 0) for your aperture, Bortle &amp; Moon.</td></tr>
+    <tr><td style="color:#8fa3c8;"><b>Moon col</b></td><td>Angular separation from the Moon (&deg;) / sky-limit magnitudes lost to glare.</td></tr>
+    <tr><td style="color:#8fa3c8;"><b>RA, Dec</b></td><td>Right ascension and declination (J2000).</td></tr>
+    <tr><td style="color:#8fa3c8;"><b>Units</b></td><td><code>'</code> arcminute &middot; <code>"</code> arcsecond &middot; <code>d</code> degrees &middot; <code>x</code> magnification.</td></tr>
+  </table>
+</div>
+"""
 
 
 def _ra_text(ra_h):
@@ -65,7 +119,13 @@ class SkyPage:
 
     def build_sky(self, page):
         self._sky_cache = None
+        self._con_cache = None
+        self._sky_grad_cache = None
         self.sky_zoom, self.sky_pan = 1.0, [0.0, 0.0]
+        self._zoom_target = 1.0
+        self._zoom_anchor = None
+        self._pan_target = None
+        self._zoom_anim_job = None
         self.sky_hits, self.sky_sel, self.sky_press, self.sky_lines = [], None, None, []
         self.wiki_req, self.wiki_cache, self.wiki_url = 0, {}, ""
         page.grid_columnconfigure(0, weight=3)  # the chart takes the spare width, the info column keeps a readable minimum
@@ -88,7 +148,7 @@ class SkyPage:
             var = qt.BoolVar(value=bool(self.cfg["sky"][key]))
             qt.Switch(opts, text=text, variable=var, font=self.f_small,
         command=lambda k=key, v=var: self.on_sky_layer(k, v.get())).pack(side="left", padx=(12, 0))
-        self.lbl_skyinfo = qt.Label(page, text="", font=self.f_small, text_color="#8a93a6", anchor="w")
+        self.lbl_skyinfo = qt.Label(page, text="", font=self.f_small, text_color="#e2e8f6", anchor="w")
         qt.Label(opts, text="Stars", font=self.f_small).pack(side="left", padx=(12, 4))
         sl = qt.Slider(
             opts,
@@ -125,9 +185,9 @@ class SkyPage:
         tabs.add("Legend")
         self.box_sky = qt.TextBox(tabs.tab("Visible now"), font=self.f_mono, fg_color=DEEP, state="disabled", wrap="none")
         self.box_sky.pack(fill="both", expand=True)
-        box_leg = qt.TextBox(tabs.tab("Legend"), font=self.f_mono, fg_color=DEEP, state="disabled", wrap="word")
-        box_leg.pack(fill="both", expand=True)
-        self.set_text(box_leg, SKY_LEGEND)
+        self.box_leg = qt.RichTextBox(tabs.tab("Legend"), font=self.f_small, fg_color=DEEP)
+        self.box_leg.pack(fill="both", expand=True)
+        self.box_leg.setHtml(SKY_LEGEND_HTML)
         self.set_text(self.box_info, "Click an object on the chart to see its details and a Wikipedia summary.\n\n"
                                      "Mouse wheel zooms, dragging pans when zoomed in, Fit resets the view.")
 
@@ -179,17 +239,73 @@ class SkyPage:
             return
         k, (px, py) = z1 / z0, self.sky_pan
         self.sky_zoom = z1
+        self._zoom_target = z1
         self.sky_pan = [(mx - cx) - k * ((mx - cx) - px), (my - cy) - k * ((my - cy) - py)]  # keeps the point under the cursor fixed
         self.sky_clamp_pan()
         self.sky_kick()
 
+    def _cancel_zoom_anim(self):
+        job = getattr(self, "_zoom_anim_job", None)
+        if job:
+            self.after_cancel(job)
+            self._zoom_anim_job = None
+        self._zoom_target = self.sky_zoom
+        self._pan_target = None
+        self._zoom_anchor = None
+
+    def _start_zoom_anim(self):
+        if not getattr(self, "_zoom_anim_job", None):
+            self._zoom_anim_job = self.after(16, self._animate_zoom)
+
+    def _animate_zoom(self):
+        self._zoom_anim_job = None
+        if getattr(self, "current", None) != "sky":
+            self._cancel_zoom_anim()
+            return
+        w, h, cx, cy, R = self.sky_geometry()
+        z0 = self.sky_zoom
+        zt = clamp(self._zoom_target, 1.0, ZOOM_MAX)
+        dz = zt - z0
+        pt = self._pan_target
+        ease = 0.28
+        done_z = abs(dz) < 0.004
+        z1 = zt if done_z else z0 + dz * ease
+        z1 = clamp(z1, 1.0, ZOOM_MAX)
+
+        if pt is not None:
+            dx, dy = pt[0] - self.sky_pan[0], pt[1] - self.sky_pan[1]
+            done_p = abs(dx) < 0.5 and abs(dy) < 0.5
+            self.sky_pan = [pt[0], pt[1]] if done_p else [self.sky_pan[0] + dx * ease, self.sky_pan[1] + dy * ease]
+            self.sky_zoom = z1
+        else:
+            mx, my = self._zoom_anchor or (cx, cy)
+            if z0 > 0 and z1 != z0:
+                k, (px, py) = z1 / z0, self.sky_pan
+                self.sky_pan = [(mx - cx) - k * ((mx - cx) - px), (my - cy) - k * ((my - cy) - py)]
+            self.sky_zoom = z1
+            done_p = True
+
+        self.sky_clamp_pan()
+        self.draw_sky(table=False)
+        if not (done_z and done_p):
+            self._zoom_anim_job = self.after(16, self._animate_zoom)
+        else:
+            self._pan_target = None
+            self._zoom_anchor = None
+
     def sky_zoom_step(self, factor):
         w, h, cx, cy, R = self.sky_geometry()
-        self.sky_zoom_at(cx, cy, factor)
+        base = self._zoom_target if getattr(self, "_zoom_anim_job", None) else self.sky_zoom
+        self._zoom_target = clamp(base * factor, 1.0, ZOOM_MAX)
+        self._zoom_anchor = (cx, cy)
+        self._pan_target = None
+        self._start_zoom_anim()
 
     def sky_fit(self):
-        self.sky_zoom, self.sky_pan = 1.0, [0.0, 0.0]
-        self.sky_kick()
+        self._zoom_target = 1.0
+        self._pan_target = [0.0, 0.0]
+        self._zoom_anchor = None
+        self._start_zoom_anim()
 
     def on_sky_layer(self, key, value):
         self.cfg["sky"][key] = bool(value)
@@ -218,9 +334,14 @@ class SkyPage:
         self.sky_pan = [clamp(self.sky_pan[0], -lim, lim), clamp(self.sky_pan[1], -lim, lim)] if self.sky_zoom > 1.0 else [0.0, 0.0]
 
     def on_sky_wheel(self, e):
-        self.sky_zoom_at(e.x, e.y, 1.25 ** (e.delta / 120.0))
+        base = self._zoom_target if getattr(self, "_zoom_anim_job", None) else self.sky_zoom
+        self._zoom_target = clamp(base * (1.28 ** (e.delta / 120.0)), 1.0, ZOOM_MAX)
+        self._zoom_anchor = (e.x, e.y)
+        self._pan_target = None
+        self._start_zoom_anim()
 
     def on_sky_press(self, e):
+        self._cancel_zoom_anim()
         self.sky_press = (e.x, e.y, self.sky_pan[0], self.sky_pan[1], False)
 
     def on_sky_drag(self, e):
@@ -351,11 +472,20 @@ class SkyPage:
 
     def draw_sky(self, table=True):
         c = self.sky_canvas
+        c.begin_batch()
+        try:
+            self._draw_sky_inner(c, table)
+        finally:
+            c.end_batch()
+
+    def _draw_sky_inner(self, c, table=True):
         c.delete("all")
         W, H, cx, cy, R = self.sky_geometry()
         z, (pan_x, pan_y) = self.sky_zoom, self.sky_pan
         fs = 1.0  # fixed pixel sizes: markers and fonts must not grow with the window
-        font = lambda n, bold=False: ("Segoe UI", max(7, round(n * fs))) + (("bold",) if bold else ())
+        f8 = ("Segoe UI", max(7, round(8 * fs)))
+        f9b = ("Segoe UI", max(7, round(9 * fs)), "bold")
+        f12b = ("Segoe UI", max(7, round(12 * fs)), "bold")
         ox, oy, Rz = cx + pan_x, cy + pan_y, R * z  # dome centre and radius on screen
         loc = self.cfg["location"]
         lat, lon = float(loc["lat"]), float(loc["lon"])
@@ -365,10 +495,13 @@ class SkyPage:
         s = sun_pos(jd)
         sun_alt, sun_az = altaz(s["ra"], s["dec"], jd, lat, lon)
         n_ring = 24
-        ring = sky_colors(sun_alt, n_ring)  # index 0 = zenith ... n-1 = horizon (darker rim)
+        gkey = (round(sun_alt, 2), n_ring)
+        if not self._sky_grad_cache or self._sky_grad_cache[0] != gkey:
+            self._sky_grad_cache = (gkey, ["#%02x%02x%02x" % rgb for rgb in sky_colors(sun_alt, n_ring)])
+        ring = self._sky_grad_cache[1]  # index 0 = zenith ... n-1 = horizon (darker rim)
         for i in range(n_ring - 1, -1, -1):
             rr = Rz * (i + 1) / n_ring
-            c.create_oval(ox - rr, oy - rr, ox + rr, oy + rr, fill="#%02x%02x%02x" % ring[i], outline="")
+            c.create_oval(ox - rr, oy - rr, ox + rr, oy + rr, fill=ring[i], outline="")
         c.create_oval(ox - Rz, oy - Rz, ox + Rz, oy + Rz, outline="#4a5d8f", width=2)
         for alt in (30, 60):
             r = Rz * (90 - alt) / 90.0
@@ -381,29 +514,44 @@ class SkyPage:
 
         for txt, x, y in (("N", ox, oy - Rz - 12), ("S", ox, oy + Rz + 12), ("E", ox - Rz - 12, oy), ("W", ox + Rz + 12, oy)):
             if vis(x, y, 0):
-                c.create_text(x, y, text=txt, fill="#9fb2e0", font=font(12, True))
+                c.create_text(x, y, text=txt, fill="#9fb2e0", font=f12b)
         if vis(ox, oy):
-            c.create_text(ox + 4, oy - 4, text="zenith", fill="#3a4a78", font=font(8), anchor="w")
+            c.create_text(ox + 4, oy - 4, text="zenith", fill="#3a4a78", font=f8, anchor="w")
+
+        _sin, _cos, _d2r = math.sin, math.cos, math.pi / 180.0
+        _scale = Rz / 90.0
 
         def project(alt, az):
-            r = Rz * (90.0 - alt) / 90.0
-            return ox - r * math.sin(rad(az)), oy - r * math.cos(rad(az))
-        
+            r = (90.0 - alt) * _scale
+            ar = az * _d2r
+            return ox - r * _sin(ar), oy - r * _cos(ar)
+
         sky = self.cfg["sky"]
         if sky["constellation_lines"] or sky["constellation_names"]:
             cset, err = get_constellations()
             if err and err != getattr(self, "_con_err", None):
                 self._con_err = err
                 log_error(err)
+            ckey = (ts, lat, lon, id(cset))
+            if not self._con_cache or self._con_cache[0] != ckey:
+                self._con_cache = (ckey, {})
+            cc = self._con_cache[1]
             if sky["constellation_lines"]:
-                for a1, z1, a2, z2 in cset.segments(jd, lat, lon):
-                    (x1, y1), (x2, y2) = project(a1, z1), project(a2, z2)
+                if "segs" not in cc:
+                    cc["segs"] = cset.segments(jd, lat, lon)
+                for alt1, az1, alt2, az2 in cc["segs"]:
+                    x1, y1 = project(alt1, az1)
+                    x2, y2 = project(alt2, az2)
+                    if not (vis(x1, y1, 40) or vis(x2, y2, 40)):
+                        continue
                     c.create_line(x1, y1, x2, y2, fill="#2f4a7a")
             if sky["constellation_names"]:
-                for name, a, z in cset.label_positions(jd, lat, lon):
-                    x, y = project(a, z)
+                if "labels" not in cc:
+                    cc["labels"] = cset.label_positions(jd, lat, lon)
+                for name, alt_c, az_c in cc["labels"]:
+                    x, y = project(alt_c, az_c)
                     if vis(x, y):
-                        c.create_text(x, y, text=name, fill="#4d6aa8", font=font(8))
+                        c.create_text(x, y, text=name, fill="#4d6aa8", font=f8)
 
         hits = []  # (x, y, hit radius, key, payload): what a click at that spot selects
 
@@ -445,7 +593,7 @@ class SkyPage:
                 if mag <= name_lim:
                     nm = snames.get(str(hip))
                     if nm:
-                        c.create_text(x + r + 3, y, text=nm, anchor="w", fill="#8e9bc4", font=font(8))
+                        c.create_text(x + r + 3, y, text=nm, anchor="w", fill="#8e9bc4", font=f8)
         star_note = ""
         if mag_lim > 0:
             top = fset.mags[-1] if fset.mags else 0.0
@@ -459,7 +607,7 @@ class SkyPage:
             r = max(1.4, 3.3 - 0.85 * mag) * fs
             c.create_oval(x - r, y - r, x + r, y + r, fill="#e9eeff", outline="")
             if mag <= name_lim:
-                c.create_text(x + r + 3, y, text=name, anchor="w", fill="#8e9bc4", font=font(8))
+                c.create_text(x + r + 3, y, text=name, anchor="w", fill="#8e9bc4", font=f8)
             hits.append((x, y, max(8.0, r + 4), ("star", name), (name, ra_h, dec, mag, alt, az)))
 
         rows = state["rows"]
@@ -480,7 +628,7 @@ class SkyPage:
             else:
                 c.create_rectangle(x - m, y - m, x + m, y + m, outline=col)
             if (r["rating"] in ("Easy", "Moderate") and r["alt"] > 12) or (z >= 2.5 and r["rating"] != "Beyond"):
-                c.create_text(x + m + 3, y, text=r["obj"]["id"], anchor="w", fill=col, font=font(8))
+                c.create_text(x + m + 3, y, text=r["obj"]["id"], anchor="w", fill=col, font=f8)
             hits.append((x, y, max(8.0, m + 5), ("dso", r["obj"]["id"]), r))
 
         planet_list = state["planets"]
@@ -491,7 +639,7 @@ class SkyPage:
                     continue
                 r = (max(3.0, 6.5 - 0.8 * st["mag"]) if st["mag"] < 3 else 3.0) * fs
                 c.create_oval(x - r, y - r, x + r, y + r, fill=PLANET_COLORS[name], outline="")
-                c.create_text(x + r + 3, y, text=name, anchor="w", fill=PLANET_COLORS[name], font=font(9, True))
+                c.create_text(x + r + 3, y, text=name, anchor="w", fill=PLANET_COLORS[name], font=f9b)
                 hits.append((x, y, max(10.0, r + 4), ("planet", name), (name, st, alt, az)))
         mi = state["moon"]
         if mi["alt"] > 0:
@@ -507,14 +655,14 @@ class SkyPage:
                 for yy, x0, x1 in moon_phase_spans(m, mi["illum"]):
                     c.create_line(x + x0 * ct - yy * st_, y + x0 * st_ + yy * ct,
                                   x + x1 * ct - yy * st_, y + x1 * st_ + yy * ct, fill=col, width=dy + 1)
-                c.create_text(x + m + 4, y, text=f"Moon {mi['illum'] * 100:.0f}%", anchor="w", fill=col, font=font(9, True))
+                c.create_text(x + m + 4, y, text=f"Moon {mi['illum'] * 100:.0f}%", anchor="w", fill=col, font=f9b)
                 hits.append((x, y, m + 4, ("moon",), mi))
         if sun_alt > 0:
             x, y = project(sun_alt, sun_az)
             if vis(x, y):
                 m = 9 * fs
                 c.create_oval(x - m, y - m, x + m, y + m, fill="#ffd34a", outline="")
-                c.create_text(x + m + 4, y, text="Sun: never view without a solar filter", anchor="w", fill="#ffe08a", font=font(8))
+                c.create_text(x + m + 4, y, text="Sun: never view without a solar filter", anchor="w", fill="#ffe08a", font=f8)
                 hits.append((x, y, m + 4, ("sun",), (sun_alt, sun_az)))
         for x, y, hr, key, _p in hits:
             if key == self.sky_sel:

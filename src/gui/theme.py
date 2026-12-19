@@ -1,4 +1,5 @@
 """Colours, sizes, table layouts and small presentation helpers shared by the GUI pages."""
+from astro.sky_style import sky_colors
 from mathutil import clamp, conv_dtemp, conv_temp, conv_wind  # noqa: F401  (re-exported for the pages)
 
 
@@ -41,3 +42,9 @@ LEVEL_COLORS = {"good": "#4cc38a", "info": "#a9b8d6", "warn": "#e0b84c", "bad": 
 
 def fmt_temp(c, units):
     return f"{c * 9 / 5 + 32:.0f}F" if units.get("temp") == "F" else f"{c:.0f}C"
+
+
+def tonight_gradient_colors(sun_alt):
+    """Return (top_hex, bottom_hex) for the Tonight tab background based on solar altitude."""
+    top, bot = sky_colors(sun_alt, 2)
+    return ("#%02x%02x%02x" % top, "#%02x%02x%02x" % bot)

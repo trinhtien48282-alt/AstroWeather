@@ -14,6 +14,28 @@ from planner.planner import engine_check, HAVE_ASTROPY
 from weather.analysis import build_insights
 
 
+SCORES_HELP_HTML = """
+<div style="font-size:12px; color:#c8d0e0; line-height:1.45;">
+  <p style="margin:0 0 4px 0; color:#5ec8ff; font-weight:bold;">DATA SOURCES</p>
+  <ul style="margin:0 0 8px 18px; padding:0;">
+    <li><b>Weather:</b> cloud cover (total, low, mid, high), rain chance, humidity, dew point, visibility, wind, gusts, CAPE, and upper-air wind from Open-Meteo.</li>
+    <li><b>Air quality:</b> aerosol optical depth and PM2.5 from Open-Meteo's air-quality feed.</li>
+    <li><b>Astronomy:</b> Sun, Moon, and planet positions are computed locally on your PC (Moon &asymp; 0.3&deg;, planets a few arcmin).</li>
+  </ul>
+
+  <p style="margin:6px 0 4px 0; color:#5ec8ff; font-weight:bold;">HOW SCORES ARE CALCULATED</p>
+  <ul style="margin:0 0 8px 18px; padding:0;">
+    <li><b>Transparency (0&ndash;100):</b> starts at 100 and subtracts penalties for aerosols / PM2.5, humidity above 60%, and low visibility.</li>
+    <li><b>Seeing (proxy, 0&ndash;100):</b> <i>estimate, not a measurement</i> &mdash; penalizes strong 250&ndash;300 hPa jet-stream wind, ground wind/gusts, rapid temperature change, and CAPE. Mapped onto 0.8&ndash;4.0 arcsec.</li>
+    <li><b>Deep-sky score:</b> 32% transparency &middot; 30% Moon &middot; 14% wind &middot; 12% dew &middot; 12% seeing, gated by cloud &amp; rain.</li>
+    <li><b>Planetary score:</b> weights seeing 45% and ignores Moon glare.</li>
+    <li><b>Moon interference:</b> accounts for phase (quarter Moon &asymp; 10&times; fainter than full), altitude, and angular separation from the target (minimum glare near 90&deg;).</li>
+    <li><b>Planner ranking:</b> combines altitude, detectability in your scope, weather, and Moon glare weighted by object type.</li>
+  </ul>
+</div>
+"""
+
+
 class SettingsPage:
     """Settings page: location search, units, performance switches and gear."""
 
@@ -21,106 +43,112 @@ class SettingsPage:
         page.grid_columnconfigure(0, weight=1)
         page.grid_rowconfigure(0, weight=1)
         body = qt.ScrollableFrame(page, fg_color="transparent")
-        body.grid(row=0, column=0, sticky="nsew", padx=18, pady=(0, 14))
+        body.grid(row=0, column=0, sticky="nsew", padx=14, pady=(0, 10))
+
         c = self.card(body, "Location")
         row = qt.Frame(c, fg_color="transparent")
-        row.pack(fill="x", padx=16, pady=2)
-        self.search_entry = qt.Entry(row, width=300, placeholder_text="Search a city or town", font=self.f_ui)
+        row.pack(fill="x", padx=14, pady=(2, 2))
+        self.search_entry = qt.Entry(row, width=280, placeholder_text="Search a city or town", font=self.f_ui)
         self.search_entry.pack(side="left")
         qt.Button(row, text="Search", width=80, font=self.f_ui, command=self.do_search).pack(side="left", padx=8)
         self.geo_status = qt.Label(row, text="", font=self.f_small, text_color="#8a93a6")
-        self.geo_status.pack(side="left", padx=8)
+        self.geo_status.pack(side="left", padx=6)
         self.geo_frame = qt.Frame(c, fg_color="transparent")
-        self.geo_frame.pack(fill="x", padx=16, pady=4)
+        self.geo_frame.pack(fill="x", padx=14, pady=2)
         row = qt.Frame(c, fg_color="transparent")
-        row.pack(fill="x", padx=16, pady=(4, 12))
+        row.pack(fill="x", padx=14, pady=(2, 8))
         loc = self.cfg["location"]
-        self.ent_lat = qt.Entry(row, width=110, font=self.f_ui)
+        self.ent_lat = qt.Entry(row, width=105, font=self.f_ui)
         self.ent_lat.insert(0, f"{loc['lat']:.4f}")
-        self.ent_lon = qt.Entry(row, width=110, font=self.f_ui)
+        self.ent_lon = qt.Entry(row, width=105, font=self.f_ui)
         self.ent_lon.insert(0, f"{loc['lon']:.4f}")
-        qt.Label(row, text="Latitude", font=self.f_ui).pack(side="left")
-        self.ent_lat.pack(side="left", padx=(6, 14))
-        qt.Label(row, text="Longitude", font=self.f_ui).pack(side="left")
-        self.ent_lon.pack(side="left", padx=(6, 14))
-        qt.Button(row, text="Use these coordinates", width=170, font=self.f_ui, command=self.use_coords).pack(side="left")
+        qt.Label(row, text="Lat", font=self.f_ui).pack(side="left")
+        self.ent_lat.pack(side="left", padx=(6, 12))
+        qt.Label(row, text="Lon", font=self.f_ui).pack(side="left")
+        self.ent_lon.pack(side="left", padx=(6, 12))
+        qt.Button(row, text="Use coordinates", width=140, font=self.f_ui, command=self.use_coords).pack(side="left")
 
-        c = self.card(body, "Sky and units")
+        c = self.card(body, "Sky, units & appearance")
         row = qt.Frame(c, fg_color="transparent")
-        row.pack(fill="x", padx=16, pady=(2, 12))
-        qt.Label(row, text="Bortle class (light pollution)", font=self.f_ui).pack(side="left")
-        self.opt_bortle = qt.ComboBox(row, values=[str(i) for i in range(1, 10)], width=70, command=self.on_bortle)
+        row.pack(fill="x", padx=14, pady=(2, 6))
+        qt.Label(row, text="Bortle class", font=self.f_ui).pack(side="left")
+        self.opt_bortle = qt.ComboBox(row, values=[str(i) for i in range(1, 10)], width=64, command=self.on_bortle)
         self.opt_bortle.set(str(self.cfg["bortle"]))
-        self.opt_bortle.pack(side="left", padx=(8, 24))
+        self.opt_bortle.pack(side="left", padx=(6, 20))
         qt.Label(row, text="Temperature", font=self.f_ui).pack(side="left")
-        self.opt_temp = qt.ComboBox(row, values=["C", "F"], width=70, command=self.on_units)
+        self.opt_temp = qt.ComboBox(row, values=["C", "F"], width=64, command=self.on_units)
         self.opt_temp.set(self.cfg["units"]["temp"])
-        self.opt_temp.pack(side="left", padx=(8, 24))
+        self.opt_temp.pack(side="left", padx=(6, 20))
         qt.Label(row, text="Wind", font=self.f_ui).pack(side="left")
-        self.opt_wind = qt.ComboBox(row, values=["km/h", "m/s", "mph"], width=80, command=self.on_units)
+        self.opt_wind = qt.ComboBox(row, values=["km/h", "m/s", "mph"], width=76, command=self.on_units)
         self.opt_wind.set(self.cfg["units"]["wind"])
-        self.opt_wind.pack(side="left", padx=8)
+        self.opt_wind.pack(side="left", padx=6)
+        row2 = qt.Frame(c, fg_color="transparent")
+        row2.pack(fill="x", padx=14, pady=(0, 8))
+        self.var_sysfont = qt.BoolVar(value=bool(self.cfg.get("system_font", False)))
+        qt.Switch(row2, text="Use system font (off = app font: Segoe UI / Consolas)", variable=self.var_sysfont,
+                  command=self.on_font_toggle, font=self.f_ui).pack(anchor="w")
 
         c = self.card(body, "Performance")
         self.var_np = qt.BoolVar(value=bool(self.cfg["perf"].get("numpy", True)) and HAVE_NUMPY)
         self.var_ap = qt.BoolVar(value=bool(self.cfg["perf"].get("astropy", False)) and HAVE_ASTROPY)
-        sw = qt.Switch(c, text="Hardware-accelerated math (NumPy vector engine, uses your CPU's SIMD units)", variable=self.var_np, command=self.on_perf, font=self.f_ui)
-        sw.pack(anchor="w", padx=16, pady=(2, 4))
+        sw = qt.Switch(c, text="Vectorised CPU math (NumPy SIMD engine)", variable=self.var_np, command=self.on_perf, font=self.f_ui)
+        sw.pack(anchor="w", padx=14, pady=(2, 2))
         if not HAVE_NUMPY:
-            sw.configure(state="disabled", text="Hardware-accelerated math: needs  pip install numpy")
-        sw2 = qt.Switch(c, text="High-precision positions (Astropy, optional: Moon to arcseconds, refraction)", variable=self.var_ap, command=self.on_perf, font=self.f_ui)
-        sw2.pack(anchor="w", padx=16, pady=4)
+            sw.configure(state="disabled", text="Vectorised CPU math: needs  pip install numpy")
+        sw2 = qt.Switch(c, text="High-precision positions (Astropy, optional: Moon to arcsec & refraction)", variable=self.var_ap, command=self.on_perf, font=self.f_ui)
+        sw2.pack(anchor="w", padx=14, pady=2)
         if not HAVE_ASTROPY:
             sw2.configure(state="disabled", text="High-precision positions: needs  pip install astropy")
-        qt.Label(c, text="No GPU is used: these arrays are far too small to benefit from one, and the speed-up comes from vectorised CPU math. "
-                            "Switch it off to compare with the plain-Python engine.", font=self.f_small, text_color="#8a93a6", wraplength=860,
-                    justify="left", anchor="w").pack(anchor="w", padx=16)
+        qt.Label(c, text="No GPU is used — arrays are small enough that vectorised CPU math is faster. Turn NumPy off to compare with pure Python.",
+                 font=self.f_small, text_color="#8a93a6", wraplength=860, justify="left", anchor="w").pack(anchor="w", padx=14, pady=(0, 4))
         row = qt.Frame(c, fg_color="transparent")
-        row.pack(fill="x", padx=16, pady=(6, 12))
+        row.pack(fill="x", padx=14, pady=(2, 8))
         self.btn_engine = qt.Button(row, text="Run engine check", width=150, font=self.f_ui, command=self.run_engine_check)
-        self.btn_engine.pack(side="left")
-        self.lbl_engine = qt.Label(row, text="", font=self.f_mono_s, justify="left", anchor="w")
+        self.btn_engine.pack(side="left", anchor="n")
+        self.lbl_engine = qt.Label(row, text="", font=self.f_mono_s, text_color="#b9c6e0", justify="left", anchor="w")
         self.lbl_engine.pack(side="left", padx=14)
 
         c = self.card(body, "Your telescope")
         self.gear = {}
         sc = self.cfg["scope"]
-        for key, label, val in (("name", "Name", sc.get("name", "")), ("aperture", "Aperture (mm)", sc["aperture"]),
-                                ("focal_length", "Focal length (mm)", sc["focal_length"]),
-                                ("obstruction_mm", "Secondary mirror shadow (mm, 0 if unknown)", sc.get("obstruction_mm", 0)),
-                                ("mount", "Mount", sc.get("mount", "AZ"))):
-            row = qt.Frame(c, fg_color="transparent")
-            row.pack(fill="x", padx=16, pady=2)
-            qt.Label(row, text=label, width=330, anchor="w", font=self.f_ui).pack(side="left")
-            e = qt.Entry(row, width=160, font=self.f_ui)
+        ggrid = qt.Frame(c, fg_color="transparent")
+        ggrid.pack(fill="x", padx=14, pady=(2, 6))
+        ggrid.grid_columnconfigure(1, weight=1)
+        ggrid.grid_columnconfigure(3, weight=1)
+        fields = (
+            (0, 0, "name", "Name", sc.get("name", ""), 180),
+            (0, 2, "mount", "Mount", sc.get("mount", "AZ"), 120),
+            (1, 0, "aperture", "Aperture (mm)", sc["aperture"], 120),
+            (1, 2, "focal_length", "Focal length (mm)", sc["focal_length"], 120),
+            (2, 0, "obstruction_mm", "Secondary shadow (mm)", sc.get("obstruction_mm", 0), 120),
+        )
+        for r_i, c_i, key, label, val, w in fields:
+            qt.Label(ggrid, text=label, anchor="w", font=self.f_ui).grid(row=r_i, column=c_i, sticky="w", padx=(0 if c_i == 0 else 20, 8), pady=3)
+            e = qt.Entry(ggrid, width=w, font=self.f_ui)
             e.insert(0, str(val))
-            e.pack(side="left")
+            e.grid(row=r_i, column=c_i + 1, sticky="w", pady=3)
             self.gear[key] = e
-        qt.Label(c, text="Eyepieces, one per line:  name, focal length mm, apparent FOV deg", font=self.f_small,
-                    text_color="#8a93a6").pack(anchor="w", padx=16, pady=(10, 0))
-        self.box_eps = qt.TextBox(c, height=90, font=self.f_mono, fg_color=DEEP)
-        self.box_eps.pack(fill="x", padx=16, pady=4)
+
+        tgrid = qt.Frame(c, fg_color="transparent")
+        tgrid.pack(fill="x", padx=14, pady=(2, 6))
+        tgrid.grid_columnconfigure(0, weight=3)
+        tgrid.grid_columnconfigure(1, weight=2)
+        qt.Label(tgrid, text="Eyepieces (name, focal length mm, AFOV deg)", font=self.f_small, text_color="#8a93a6").grid(row=0, column=0, sticky="w", padx=(0, 8), pady=(0, 2))
+        qt.Label(tgrid, text="Barlows / reducers (name, factor)", font=self.f_small, text_color="#8a93a6").grid(row=0, column=1, sticky="w", padx=(8, 0), pady=(0, 2))
+        self.box_eps = qt.TextBox(tgrid, height=78, font=self.f_mono, fg_color=DEEP)
+        self.box_eps.grid(row=1, column=0, sticky="ew", padx=(0, 8))
         self.box_eps.insert("1.0", "\n".join(f"{e['name']}, {e['fl']:g}, {e['afov']:g}" for e in self.cfg["eyepieces"]))
-        qt.Label(c, text="Barlows / reducers, one per line:  name, factor", font=self.f_small, text_color="#8a93a6").pack(anchor="w", padx=16, pady=(6, 0))
-        self.box_bl = qt.TextBox(c, height=64, font=self.f_mono, fg_color=DEEP)
-        self.box_bl.pack(fill="x", padx=16, pady=4)
+        self.box_bl = qt.TextBox(tgrid, height=78, font=self.f_mono, fg_color=DEEP)
+        self.box_bl.grid(row=1, column=1, sticky="ew", padx=(8, 0))
         self.box_bl.insert("1.0", "\n".join(f"{b['name']}, {b['factor']:g}" for b in self.cfg["barlows"]))
-        qt.Button(c, text="Save gear", width=120, font=self.f_ui, command=self.save_gear).pack(anchor="w", padx=16, pady=(6, 14))
+        qt.Button(c, text="Save gear", width=110, font=self.f_ui, command=self.save_gear).pack(anchor="w", padx=14, pady=(2, 8))
 
         c = self.card(body, "How the scores work")
-        qt.Label(c, justify="left", anchor="w", wraplength=900, font=self.f_small, text_color="#b6bfd1", text=(
-            "Cloud cover (total, low, mid, high), rain chance, humidity, dew point, visibility, wind, gusts, CAPE and upper-air wind come from Open-Meteo. "
-            "Aerosol depth and PM2.5 come from its air-quality feed.\n\n"
-            "Transparency (0-100) starts at 100 and loses points for aerosols or PM2.5, humidity above 60%, and poor visibility.\n"
-            "Seeing is a PROXY, not a measurement: it loses points for strong 250-300 hPa jet-stream wind, ground wind and gusts, fast temperature change, and convective energy (CAPE). "
-            "The arcsec figure maps that score onto 0.8-4 arcsec. Real seeing can differ, especially from local heat sources and your own roof or tube currents.\n"
-            "Deep-sky score = transparency 32%, Moon 30%, wind 14%, dew 12%, seeing 12%, then multiplied by a cloud and rain factor. "
-            "Planetary score weights seeing 45% and ignores the Moon. Sun, Moon and planet positions are calculated on your PC "
-            "(Moon accurate to about 0.3 deg, planets to a few arcminutes). Visibility ratings for deep-sky objects are rough estimates.\n\n"
-            "Moon interference depends on the Moon's phase (a quarter Moon is roughly 10x fainter than a full one), its height, and how far it is from the target: "
-            "scattered light peaks close to the Moon and bottoms out near 90 degrees away. The Planner combines altitude, detectability in your scope, weather, and Moon glare, "
-            "weighted by object type (planets care about seeing, faint deep-sky objects about transparency and the Moon)."))\
-            .pack(anchor="w", padx=16, pady=(0, 14))
+        scores_help = qt.RichTextBox(c, font=self.f_small, fg_color=DEEP)
+        scores_help.setFixedHeight(190)
+        scores_help.pack(fill="x", padx=12, pady=(0, 10))
+        scores_help.setHtml(SCORES_HELP_HTML)
 
     def on_perf(self):
         self.cfg["perf"] = {"numpy": bool(self.var_np.get()), "astropy": bool(self.var_ap.get())}
@@ -203,6 +231,11 @@ class SettingsPage:
         save_config(self.cfg)
         self.reanalyze()
         self.update_calcs()
+
+    def on_font_toggle(self):
+        self.cfg["system_font"] = bool(self.var_sysfont.get())
+        save_config(self.cfg)
+        self.apply_font_setting(redraw=True)
 
     def on_units(self, _value):
         self.cfg["units"] = {"temp": self.opt_temp.get(), "wind": self.opt_wind.get()}

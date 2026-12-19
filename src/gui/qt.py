@@ -13,10 +13,10 @@ import re
 from types import SimpleNamespace
 
 from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, QSize
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QBrush, QIcon, QPalette
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetricsF, QPainter, QPen, QBrush, QIcon, QPalette
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout,
     QLabel, QLineEdit, QPlainTextEdit, QPushButton, QScrollArea, QScrollBar,
-    QSizePolicy, QSlider, QTabWidget, QVBoxLayout, QWidget, QMessageBox)
+    QSizePolicy, QSlider, QTabWidget, QTextBrowser, QVBoxLayout, QWidget, QMessageBox)
 from PySide6.QtWidgets import QStackedWidget
 
 _name_ids = itertools.count(1)
@@ -28,13 +28,53 @@ def _host(master):
     return master.content if isinstance(master, ScrollableWidget) else master
 
 
+_USE_SYSTEM_FONT = False
+APP_UI_FONT = "Segoe UI"
+APP_MONO_FONT = "Consolas"
+
+
+def font_families(system_font=None):
+    """Return (ui_family, mono_family) for either the system font or the app's own font."""
+    use_sys = _USE_SYSTEM_FONT if system_font is None else bool(system_font)
+    if use_sys:
+        ui = QFontDatabase.systemFont(QFontDatabase.SystemFont.GeneralFont).family()
+        mono = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont).family()
+        return ui, mono
+    return APP_UI_FONT, APP_MONO_FONT
+
+
+def _resolve_family(family):
+    if not _USE_SYSTEM_FONT:
+        return family
+    ui, mono = font_families(True)
+    if family == APP_UI_FONT:
+        return ui
+    if family == APP_MONO_FONT:
+        return mono
+    return family
+
+
+def set_system_font(enabled):
+    """Switch between the system font and the app's own font; returns the new (ui_family, mono_family)."""
+    global _USE_SYSTEM_FONT
+    _USE_SYSTEM_FONT = bool(enabled)
+    _FONT_CACHE.clear()
+    ui, mono = font_families(_USE_SYSTEM_FONT)
+    app = QApplication.instance()
+    if app is not None:
+        base = QFont(ui)
+        base.setPixelSize(13)
+        app.setFont(base)
+    return ui, mono
+
+
 def _font(value):
     """Canvas-style tuples (name, size, 'bold') are Tk POINTS; CTkFont objects are QFont already (pixels)."""
     if isinstance(value, QFont):
         return value
     if isinstance(value, (tuple, list)):
         name, size, *style = value
-        result = QFont(str(name))
+        result = QFont(_resolve_family(str(name)))
         result.setPointSize(int(size))
         result.setBold("bold" in style)
         return result
@@ -345,6 +385,9 @@ class ScrollableWidget(_LayoutMixin, QScrollArea):
             self.content.setObjectName(name)
             self.content.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
             self.content.setStyleSheet(f"#{name}{{background:{fg_color}}}")
+        else:
+            self.viewport().setAutoFillBackground(False)
+            self.content.setAutoFillBackground(False)
     def grid_columnconfigure(self, column, weight=0, minsize=0, **_):
         self.content._grid_col_cfg[column] = (weight, minsize)
         layout = self.content.layout()
@@ -378,6 +421,19 @@ class ScrollBarWidget(_LayoutMixin, QScrollBar):
         blocked = self.blockSignals(True); self.setValue(int(first * 10000)); self.blockSignals(blocked)
 
 
+class RichTextWidget(_LayoutMixin, QTextBrowser):
+    """Read-only HTML viewer matching AstroWeather's dark theme (used by the Sky Chart Legend tab)."""
+    def __init__(self, master=None, fg_color="#0b1020", font=None, **_):
+        super().__init__(_host(master)); self._init_layout()
+        self.setReadOnly(True); self.setOpenExternalLinks(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        if font: self.setFont(_font(font))
+        if fg_color and fg_color != "transparent":
+            name = f"aw{next(_name_ids)}"
+            self.setObjectName(name)
+            self.setStyleSheet(f"QTextBrowser#{name}{{background:{fg_color};border:1px solid #1e2840;border-radius:6px;padding:6px;color:#d0d4dc;}}")
+
+
 class Canvas(_LayoutMixin, QWidget):
     _ids = itertools.count(1)
     def __init__(self, master=None, width=0, height=0, bg="#0b1020", xscrollincrement=1, **_):
@@ -386,6 +442,16 @@ class Canvas(_LayoutMixin, QWidget):
         self._hint = QSize(width or 120, height or 100)  # pack without fill/expand keeps the requested size, like Tk
         self.setMouseTracking(True)                      # Tk <Motion> fires without a button held (altitude-graph crosshair)
         self.bg = bg; self.items = []; self.scroll_width = 0; self.xoff = 0; self._scroll_cb = None; self._bindings = {}; self._increment = xscrollincrement
+        self._batch_depth = 0; self._dirty = False
+    def begin_batch(self): self._batch_depth += 1
+    def end_batch(self):
+        if self._batch_depth > 0:
+            self._batch_depth -= 1
+        if self._batch_depth == 0 and self._dirty:
+            self._dirty = False; self.update()
+    def _mark_dirty(self):
+        if self._batch_depth > 0: self._dirty = True
+        else: self.update()
     def sizeHint(self): return self._hint
     def bind(self, sequence, callback):
         self._bindings.setdefault(sequence, []).append(callback)
@@ -421,9 +487,9 @@ class Canvas(_LayoutMixin, QWidget):
     def xview_scroll(self, n, unit): self.xview("scroll", n, unit)
     def canvasx(self, x): return x + self.xoff
     def delete(self, tag):
-        self.items = [] if tag == "all" else [i for i in self.items if i["tag"] != tag]; self.update()
+        self.items = [] if tag == "all" else [i for i in self.items if i["tag"] != tag]; self._mark_dirty()
     def _add(self, kind, coords, **opts):
-        tag = opts.pop("tags", ""); item = {"id": next(self._ids), "kind": kind, "coords": coords, "tag": tag, "opts": opts}; self.items.append(item); self.update(); return item["id"]
+        tag = opts.pop("tags", ""); item = {"id": next(self._ids), "kind": kind, "coords": coords, "tag": tag, "opts": opts}; self.items.append(item); self._mark_dirty(); return item["id"]
     def create_oval(self, *xy, **opts): return self._add("oval", xy, **opts)
     def create_rectangle(self, *xy, **opts): return self._add("rect", xy, **opts)
     def create_line(self, *xy, **opts): return self._add("line", xy, **opts)
@@ -498,13 +564,13 @@ class Canvas(_LayoutMixin, QWidget):
 class FontWidget(QFont):
     """CTkFont sizes are pixels, not points."""
     def __init__(self, family="Segoe UI", size=10, weight=None, **_):
-        super().__init__(family); self.setPixelSize(max(1, int(size))); self.setBold(weight == "bold")
+        super().__init__(_resolve_family(family)); self.setPixelSize(max(1, int(size))); self.setBold(weight == "bold")
 
 
 class AppWindowWidget(_LayoutMixin, QWidget):
     def __init__(self):
         self._app = QApplication.instance() or QApplication([])
-        base = QFont("Segoe UI"); base.setPixelSize(13)  # CTk default 13 px; NOT in the stylesheet, or it would override every setFont()
+        base = QFont(font_families()[0]); base.setPixelSize(13)  # CTk default 13 px; NOT in the stylesheet, or it would override every setFont()
         self._app.setFont(base)
         palette = self._app.palette()
         palette.setColor(QPalette.ColorRole.Window, QColor("#0b1020"))
@@ -515,7 +581,25 @@ class AppWindowWidget(_LayoutMixin, QWidget):
         palette.setColor(QPalette.ColorRole.ButtonText, QColor("#d0d4dc"))
         palette.setColor(QPalette.ColorRole.Highlight, QColor("#1f6aa5"))
         self._app.setPalette(palette)
-        self._app.setStyleSheet("QWidget{color:#d0d4dc} QLineEdit,QComboBox,QPlainTextEdit{background:#10182a;border:1px solid #29334a;border-radius:5px;padding:5px} QTabWidget::pane{border:1px solid #29334a} QTabBar::tab{padding:8px 14px;background:#111a2d} QTabBar::tab:selected{background:#1d2c46} QScrollBar:horizontal{height:12px} QScrollBar:vertical{width:12px}")
+        self._app.setStyleSheet(
+            "QWidget{color:#d0d4dc}"
+            " QLineEdit,QComboBox,QPlainTextEdit{background:#10182a;border:1px solid #29334a;border-radius:5px;padding:5px}"
+            " QTabWidget::pane{border:1px solid #29334a}"
+            " QTabBar::tab{padding:8px 14px;background:#111a2d}"
+            " QTabBar::tab:selected{background:#1d2c46}"
+            " QScrollArea{background:transparent;border:none}"
+            " QAbstractScrollArea::corner{background:transparent}"
+            " QScrollBar:vertical{background:transparent;width:10px;margin:2px}"
+            " QScrollBar:horizontal{background:transparent;height:10px;margin:2px}"
+            " QScrollBar::handle:vertical{background:rgba(140,160,200,0.32);border-radius:4px;min-height:28px}"
+            " QScrollBar::handle:horizontal{background:rgba(140,160,200,0.32);border-radius:4px;min-width:28px}"
+            " QScrollBar::handle:vertical:hover,QScrollBar::handle:horizontal:hover{background:rgba(165,190,235,0.55)}"
+            " QScrollBar::handle:vertical:pressed,QScrollBar::handle:horizontal:pressed{background:rgba(94,200,255,0.75)}"
+            " QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0px;width:0px;border:none;background:none}"
+            " QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal{width:0px;height:0px;border:none;background:none}"
+            " QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical,"
+            "QScrollBar::add-page:horizontal,QScrollBar::sub-page:horizontal{background:transparent}"
+        )
         super().__init__(); self._init_layout(); self._timers = {}; self._timer_ids = itertools.count(1)
     def title(self, text): self.setWindowTitle(text)
     def geometry(self, s):
@@ -562,6 +646,7 @@ Label = LabelWidget
 Button = ButtonWidget
 Entry = EntryWidget
 TextBox = TextBoxWidget
+RichTextBox = RichTextWidget
 ComboBox = ComboBoxWidget
 Switch = SwitchWidget
 Slider = SliderWidget

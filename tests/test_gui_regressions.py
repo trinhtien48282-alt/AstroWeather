@@ -4,7 +4,13 @@ The gauge and click tests need the matching edits in gui/tonight_page.py and gui
 Run: uv run python -m pytest tests/test_gui_regressions.py -v
 """
 import os
+import sys
 import unittest
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for _p in (_ROOT, os.path.join(_ROOT, "src")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")

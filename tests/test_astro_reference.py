@@ -9,7 +9,10 @@ import sys
 import unittest
 from datetime import datetime, timezone
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for _p in (_ROOT, os.path.join(_ROOT, "src")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from astro.core import altaz, gmst_deg, jd_from_ts, precess  # noqa: E402
 from astro.planets import planet_state  # noqa: E402
