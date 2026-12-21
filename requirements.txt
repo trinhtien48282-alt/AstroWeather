@@ -1,2 +1,4 @@
-PySide6>=6.8
-numpy>=1.26
+# Core dependencies. Mirrors [project].dependencies in pyproject.toml (the canonical list).
+# Optional extras (Astropy, tray) are listed in pyproject.toml under [project.optional-dependencies].
+pyside6>=6.12.1
+numpy>=2.5.5

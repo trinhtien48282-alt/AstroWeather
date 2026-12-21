@@ -1,4 +1,3 @@
-
 """
 ASTROWEATHER - observing forecast + telescope toolkit
 
@@ -20,40 +19,17 @@ sky positions are computed locally (no internet needed for those).
 Honest note: no free service gives a true "seeing" forecast, so Seeing and
 Transparency here are scientifically-motivated proxies (jet-stream wind, ground wind,
 thermal change, CAPE / aerosols, humidity, visibility). See Settings > How scores work.
+
+This file is only a launcher for a source checkout; the startup logic lives in src/astroweather/app.py.
 """
 import os
 import sys
-import traceback
-
-from PySide6.QtWidgets import QApplication
-
-if sys.version_info < (3, 12):  # the GUI code uses 3.12-only f-string syntax
-    sys.exit("AstroWeather needs Python 3.12 or newer.")
 
 _SRC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "src")
 if os.path.isdir(_SRC_DIR) and _SRC_DIR not in sys.path:
-    sys.path.insert(0, _SRC_DIR)
+    sys.path.insert(0, _SRC_DIR)  # the checkout wins over any older installed copy
 
-from config import log_error
-from gui.app import AstroApp
-
-
-def main():
-    app = QApplication.instance() or QApplication(sys.argv)
-    window = AstroApp()
-    window.show()
-    return app.exec()
-
-
-def _qt_exception_hook(exc_type, exc, tb):
-    log_error("".join(traceback.format_exception(exc_type, exc, tb)))
-    sys.__excepthook__(exc_type, exc, tb)
-
+from astroweather.app import main
 
 if __name__ == "__main__":
-    sys.excepthook = _qt_exception_hook
-    try:
-        main()
-    except Exception:
-        log_error(traceback.format_exc())
-        raise
+    sys.exit(main())

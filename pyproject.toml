@@ -7,14 +7,22 @@ authors = [
     { name = "trinhtien48282-alt", email = "trinhtien48282@gmail.com" }
 ]
 requires-python = ">=3.12"
+# Canonical dependency list. requirements.txt mirrors the core list by hand: keep them in sync.
+# Core = needed for the app to start and run every page (the Planner needs NumPy, so NumPy is core).
 dependencies = [
-    "astropy>=8.0.3",
-    "matplotlib>=3.11.2",
-    "numpy>=2.5.5",
-    "opencv-python>=5.1.0.95",
-    "pillow>=13.0.0",
     "pyside6>=6.12.1",
-    "requests>=2.34.2",
+    "numpy>=2.5.5",
+]
+
+[project.optional-dependencies]
+# Optional: used only when the Settings switch is on. The code falls back to the built-in engine without it.
+astropy = [
+    "astropy>=8.0.3",
+]
+# Optional: tray.py (not wired into the app yet). Declared so the module's own imports are satisfiable.
+tray = [
+    "pillow>=13.0.0",
+    "pystray",
 ]
 
 [project.scripts]
