@@ -1,7 +1,7 @@
 [project]
 name = "astroweather"
 version = "0.1.0"
-description = "Add your description here"
+description = "Desktop astronomy and observing planner with weather forecasts and telescope tools"
 readme = "README.md"
 authors = [
     { name = "trinhtien48282-alt", email = "trinhtien48282@gmail.com" }

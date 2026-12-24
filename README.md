@@ -74,7 +74,7 @@ Forecast estimates and target rankings have limitations. They are planning aids,
 - NumPy
 - Internet access for weather forecasts and location searches
 
-The default dependencies are listed in [`requirements.txt`](requirements.txt). Astropy is optional and is not included in the standard dependency list.
+Dependencies are defined in [`pyproject.toml`](pyproject.toml); [`requirements.txt`](requirements.txt) mirrors the core list. Astropy is optional and is not installed by default.
 
 ## Installation
 
@@ -102,6 +102,17 @@ Run these commands from the repository directory and keep the terminal open whil
 .\.venv\Scripts\python.exe main.py
 ```
 
+### Install as a package
+
+From the repository directory, with the virtual environment active:
+
+```bash
+python -m pip install .
+astroweather
+```
+
+On Linux, create and activate the environment with `python3 -m venv .venv` and `source .venv/bin/activate`.
+
 ### Windows executable
 
 When prebuilt releases are available, check the [GitHub Releases page](https://github.com/trinhtien48282-alt/AstroWeather/releases).
@@ -115,7 +126,7 @@ Astropy can enable optional high-precision astronomical position calculations su
 Install it with:
 
 ```powershell
-python -m pip install astropy
+python -m pip install ".[astropy]"
 ```
 
 Astropy is not included in the default dependencies or standard Windows build. See [`BUILDING.md`](BUILDING.md) for instructions on including it in a packaged build.
@@ -144,7 +155,8 @@ AstroWeather includes a PyInstaller onedir specification.
 From the repository root, run:
 
 ```powershell
-uv run pyinstaller --noconfirm AstroWeather.spec
+python -m pip install -r requirements-build.txt
+pyinstaller AstroWeather.spec --noconfirm --clean
 ```
 
 The distribution is created in:
@@ -164,7 +176,7 @@ For build prerequisites, configuration, diagnostic options, and first-run checks
 <details>
 <summary><strong>The application does not start</strong></summary>
 
-Run the application from the repository root:
+Run `astroweather` if you installed the package, or run this from the repository root:
 
 ```powershell
 python main.py
@@ -211,13 +223,22 @@ The project is organized by responsibility:
 
 | Directory or file | Purpose |
 |---|---|
-| `astro/` | Core celestial calculations |
-| `astronomy/` | Observing and equipment calculations |
-| `weather/` | Weather forecast data |
-| `planner/` | Observing target planning |
-| `gui/` | Desktop interface |
-| `main.py` | Application entry point |
+| `src/astroweather/` | Application startup (`astroweather` command) |
+| `src/astro/` | Core celestial calculations and catalog data |
+| `src/astronomy/` | Observing and equipment calculations |
+| `src/weather/` | Weather forecast data |
+| `src/planner/` | Observing target planning |
+| `src/gui/` | Desktop interface |
+| `src/config/`, `src/mathutil/`, `src/wiki/` | Settings, math helpers, Wikipedia summaries |
+| `tests/` | Test suite |
+| `main.py` | Launcher for a source checkout |
 | `BUILDING.md` | Windows packaging instructions |
+
+Run the tests with:
+
+```bash
+python -m unittest discover -s tests
+```
 
 AstroWeather is under active development, so features, calculations, and the interface may evolve.
 

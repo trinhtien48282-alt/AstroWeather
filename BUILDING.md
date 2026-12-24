@@ -4,7 +4,7 @@ AstroWeather is packaged with **PyInstaller** as an *onedir* build: a folder con
 runtime, PySide6, NumPy and everything else the app imports. The folder runs on a Windows PC
 that has no Python installed. Nothing is downloaded when the app starts.
 
-> Status: the PySide6 onedir build and an isolated offscreen startup passed on Windows. Complete the interactive checklist on a target PC before distributing.
+> Status: an earlier PySide6 onedir build passed on Windows. The data and icon folders have moved since, and the build has not been re-tested. Rebuild and complete the checklist below before distributing.
 
 ## Build environment
 
@@ -36,9 +36,18 @@ Variants (PowerShell; unset with `Remove-Item Env:ASTROWEATHER_CONSOLE`):
 
 ```powershell
 $env:ASTROWEATHER_CONSOLE = "1"          # diagnostic build with a console window
-$env:ASTROWEATHER_WITH_ASTROPY = "1"     # also bundle Astropy (needs: pip install astropy; makes the folder much larger)
+$env:ASTROWEATHER_WITH_ASTROPY = "1"     # also bundle Astropy (needs: pip install ".[astropy]"; makes the folder much larger)
 pyinstaller AstroWeather.spec --noconfirm --clean
 ```
+
+## Building a wheel
+
+```bash
+uv build --wheel
+```
+
+The wheel in `dist/` installs the `astroweather` command. It leaves out source archives and catalog files the app does
+not read (see `wheel-exclude` in `pyproject.toml`). Add a new runtime data file there only if a pattern would exclude it.
 
 ## Distributing
 
