@@ -340,6 +340,7 @@ class ComboBoxWidget(_LayoutMixin, QComboBox):
     def set(self, value):
         blocked = self.blockSignals(True); self.setCurrentText(str(value)); self.blockSignals(blocked)
     def get(self): return self.currentText()
+    def wheelEvent(self, e): e.ignore()  # CTk option menus ignore the wheel; let the page scroll
 
 
 class BooleanVar:
@@ -415,10 +416,12 @@ class PageStack(_LayoutMixin, QStackedWidget):
 class ScrollBarWidget(_LayoutMixin, QScrollBar):
     def __init__(self, master=None, orientation="vertical", command=None, **_):
         super().__init__(Qt.Orientation.Horizontal if orientation == "horizontal" else Qt.Orientation.Vertical, _host(master)); self._init_layout()
-        if command: self.valueChanged.connect(lambda value: command("moveto", value / max(1, self.maximum())))
+        if command: self.valueChanged.connect(lambda value: command("moveto", value / 10000))
     def set(self, first, last):
-        first = float(first); last = float(last); self.setRange(0, 10000); self.setPageStep(max(1, int((last - first) * 10000)))
-        blocked = self.blockSignals(True); self.setValue(int(first * 10000)); self.blockSignals(blocked)
+        first = float(first); last = float(last); page = max(1, round((last - first) * 10000))
+        blocked = self.blockSignals(True)
+        self.setRange(0, max(0, 10000 - page)); self.setPageStep(page); self.setValue(round(first * 10000))
+        self.blockSignals(blocked)
 
 
 class RichTextWidget(_LayoutMixin, QTextBrowser):
@@ -458,7 +461,11 @@ class Canvas(_LayoutMixin, QWidget):
         if sequence == "<Configure>": self._fire(sequence, SimpleNamespace(width=self.width(), height=self.height()))
     def _fire(self, sequence, event):
         for callback in self._bindings.get(sequence, []): callback(event)
-    def resizeEvent(self, e): super().resizeEvent(e); self._fire("<Configure>", SimpleNamespace(width=self.width(), height=self.height()))
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.scroll_width:
+            self.xoff = max(0, min(self.xoff, self.scroll_width - self.width())); self._scroll_update()
+        self._fire("<Configure>", SimpleNamespace(width=self.width(), height=self.height()))
     def mousePressEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton:
             x, y = int(e.position().x()) + self.xoff, int(e.position().y()); self._fire("<Button-1>", SimpleNamespace(x=x, y=y, delta=0)); self._fire("<ButtonPress-1>", SimpleNamespace(x=x, y=y, delta=0)); self._last = (x, y); e.accept()
@@ -468,7 +475,10 @@ class Canvas(_LayoutMixin, QWidget):
         if e.buttons() & Qt.MouseButton.LeftButton: self._fire("<B1-Motion>", SimpleNamespace(x=x, y=y, delta=0))
     def mouseReleaseEvent(self, e): self._fire("<ButtonRelease-1>", SimpleNamespace(x=int(e.position().x()) + self.xoff, y=int(e.position().y()), delta=0))
     def wheelEvent(self, e):
-        delta = e.angleDelta().y(); self._fire("<MouseWheel>", SimpleNamespace(x=int(e.position().x()) + self.xoff, y=int(e.position().y()), delta=delta)); e.accept()
+        delta = e.angleDelta().y()
+        if not delta:
+            e.ignore(); return
+        self._fire("<MouseWheel>", SimpleNamespace(x=int(e.position().x()) + self.xoff, y=int(e.position().y()), delta=delta)); e.accept()
     def configure(self, **kwargs):
         if "scrollregion" in kwargs:
             region = kwargs["scrollregion"]; self.scroll_width = max(0, int(region[2])); self._scroll_update()
@@ -608,7 +618,11 @@ class AppWindowWidget(_LayoutMixin, QWidget):
     def minsize(self, w, h): self.setMinimumSize(w, h)
     def iconbitmap(self, path): self.setWindowIcon(QIcon(path))
     def after(self, ms, callback):
-        ident = next(self._timer_ids); timer = QTimer(self); timer.setSingleShot(True); timer.timeout.connect(callback); self._timers[ident] = timer; timer.timeout.connect(lambda: self._timers.pop(ident, None)); timer.start(ms); return ident
+        ident = next(self._timer_ids); timer = QTimer(self); timer.setSingleShot(True); self._timers[ident] = timer
+        def fire():
+            self._timers.pop(ident, None); timer.deleteLater()
+            callback()
+        timer.timeout.connect(fire); timer.start(ms); return ident
     def after_cancel(self, ident):
         timer = self._timers.pop(ident, None)
         if timer: timer.stop(); timer.deleteLater()
