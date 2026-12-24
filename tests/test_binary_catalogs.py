@@ -116,7 +116,7 @@ class AwdsFormat(Base):
             c["a"]
 
 
-DATA = os.path.join(ROOT, "src", "data")
+DATA = os.path.join(ROOT, "src", "astro", "data")
 
 
 @unittest.skipUnless(os.path.isdir(os.path.join(DATA, "binary")), "src/data/binary not present")

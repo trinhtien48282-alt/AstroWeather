@@ -32,11 +32,7 @@ from weather.geocoding import geocode
 class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage, AltitudeGraph, SettingsPage, qt.AppWindow):
     def __init__(self):
         super().__init__()
-        base_dir = getattr(
-            sys,
-            "_MEIPASS",
-            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-        )
+        base_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
         icon_path = os.path.join(base_dir, "assets", "astroweather.ico")
         self.iconbitmap(icon_path)
         self.cfg = load_config()

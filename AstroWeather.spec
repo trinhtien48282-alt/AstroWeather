@@ -13,9 +13,9 @@ import os
 WITH_ASTROPY = os.environ.get("ASTROWEATHER_WITH_ASTROPY") == "1"
 CONSOLE = os.environ.get("ASTROWEATHER_CONSOLE") == "1"
 
-datas = [(os.path.join(SPECPATH, "assets"), "assets")]
-if os.path.isdir(os.path.join(SPECPATH, "src", "data")):
-    datas.append((os.path.join(SPECPATH, "src", "data"), "data"))
+datas = [(os.path.join(SPECPATH, "src", "gui", "assets"), "assets")]
+if os.path.isdir(os.path.join(SPECPATH, "src", "astro", "data")):
+    datas.append((os.path.join(SPECPATH, "src", "astro", "data"), "data"))
 binaries = []
 hiddenimports = []
 excludes = []
@@ -52,7 +52,7 @@ exe = EXE(
     strip=False,
     upx=False,
     console=CONSOLE,
-    icon="assets/astroweather.ico",
+    icon="src/gui/assets/astroweather.ico",
 )
 coll = COLLECT(
     exe,

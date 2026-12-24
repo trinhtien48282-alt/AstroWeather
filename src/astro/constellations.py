@@ -24,8 +24,8 @@ NAMES_FILE = "constellations.json"
 
 
 def data_dir():
-    """`data/` next to the sources, or inside the PyInstaller bundle."""
-    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    """`data/` inside the astro package, or at the root of the PyInstaller bundle."""
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(base, "data")
 
 

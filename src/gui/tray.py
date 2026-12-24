@@ -7,7 +7,7 @@ from PIL import Image
 
 
 def start_tray(on_show, on_quit):
-    base_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent.parent))
+    base_dir = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
     icon_path = base_dir / "assets" / "astroweather.ico"
     image = Image.open(icon_path).convert("RGBA")
 
