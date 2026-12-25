@@ -29,8 +29,15 @@ def zoom_view(view, full0, full1, frac, factor):
 
 def lerp(ts, arr, t):
     """Value of the sampled curve (ts ascending) at time t, linearly interpolated: the plan's arrays are reused, nothing is recomputed."""
+    if len(ts) == 0 or len(arr) == 0:
+        return 0.0
+    if len(ts) == 1 or len(arr) == 1:
+        return arr[0]
     k = min(max(bisect.bisect_right(ts, t) - 1, 0), len(ts) - 2)
-    f = (t - ts[k]) / (ts[k + 1] - ts[k])
+    dt = ts[k + 1] - ts[k]
+    if dt == 0:
+        return arr[k]
+    f = (t - ts[k]) / dt
     return arr[k] + f * (arr[k + 1] - arr[k])
 
 

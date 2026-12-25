@@ -1,4 +1,5 @@
 """Telescope page: setup, calculators and the camera calculator."""
+import math
 import time
 
 from gui import qt
@@ -156,9 +157,10 @@ class CalculatorsPage:
 
     def num(self, key, default=None):
         try:
-            return float(str(self.ent[key].get()).strip().replace(",", "."))
+            value = float(str(self.ent[key].get()).strip().replace(",", "."))
         except (ValueError, TypeError, KeyError):
             return default
+        return value if math.isfinite(value) else default
 
     def apply_cam_preset(self, name):
         p = PHONE_PRESETS.get(name)

@@ -1,4 +1,5 @@
 """Settings page: location search, units, performance switches and gear."""
+import math
 import threading
 import time
 import traceback
@@ -252,7 +253,9 @@ class SettingsPage:
             sc = {"name": self.gear["name"].get().strip() or "Scope",
                   "aperture": float(self.gear["aperture"].get()), "focal_length": float(self.gear["focal_length"].get()),
                   "obstruction_mm": float(self.gear["obstruction_mm"].get() or 0), "mount": self.gear["mount"].get().strip() or "AZ"}
-            if sc["aperture"] <= 0 or sc["focal_length"] <= 0 or sc["obstruction_mm"] < 0 or sc["obstruction_mm"] >= sc["aperture"]:
+            if (not all(math.isfinite(sc[k]) for k in ("aperture", "focal_length", "obstruction_mm"))
+                    or sc["aperture"] <= 0 or sc["focal_length"] <= 0
+                    or sc["obstruction_mm"] < 0 or sc["obstruction_mm"] >= sc["aperture"]):
                 raise ValueError("aperture / focal length / obstruction out of range")
             eps = []
             for line in self.box_eps.get("1.0", "end").splitlines():
@@ -264,7 +267,8 @@ class SettingsPage:
                 if line.strip():
                     n, f = [p.strip() for p in line.split(",")]
                     bls.append({"name": n, "factor": float(f)})
-            if not eps or any(e["fl"] <= 0 or e["afov"] <= 0 for e in eps) or any(b["factor"] <= 0 for b in bls):
+            if (not eps or any(not math.isfinite(e[k]) or e[k] <= 0 for e in eps for k in ("fl", "afov"))
+                    or any(not math.isfinite(b["factor"]) or b["factor"] <= 0 for b in bls)):
                 raise ValueError("need at least one eyepiece and only positive numbers")
         except Exception as e:
             messagebox.showerror("AstroWeather", f"Could not read the gear: {e}\nUse the format  name, number, number")

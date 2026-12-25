@@ -24,6 +24,14 @@ PHONE_PRESETS = {
 
 
 def camera_numbers(fl, ap, pixel_um, w_px, h_px, fwhm, dec):
+    try:
+        fl, ap, pixel_um, w_px, h_px, fwhm, dec = (float(v) for v in (fl, ap, pixel_um, w_px, h_px, fwhm, dec))
+    except (TypeError, ValueError, OverflowError) as e:
+        raise ValueError("camera parameters must be numeric") from e
+    if not all(math.isfinite(v) for v in (fl, ap, pixel_um, w_px, h_px, fwhm, dec)):
+        raise ValueError("camera parameters must be finite")
+    if fl <= 0 or ap <= 0 or pixel_um <= 0 or w_px <= 0 or h_px <= 0 or fwhm < 0:
+        raise ValueError("focal length, aperture, pixel size and sensor dimensions must be positive; seeing non-negative")
     scale = 206.265 * pixel_um / fl
     n = fl / ap
     return {"scale": scale, "fov_w": scale * w_px / 3600.0, "fov_h": scale * h_px / 3600.0, "n": n,

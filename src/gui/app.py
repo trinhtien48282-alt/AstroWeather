@@ -120,8 +120,8 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
         loc = self.cfg["location"]
         alt = sun_altitude(time.time() if ts is None else ts, float(loc["lat"]), float(loc["lon"]))
         pair = tonight_gradient_colors(alt)
-        if pair == getattr(self, "_sky_grad", None):
-            return
+        # Always keep _tonight_grad in sync and apply the stylesheet to widgets built lazily:
+        # build_tonight() resets _tonight_grad, and a cached pair must still repaint that page.
         self._sky_grad = pair
         self._tonight_grad = pair
         top_hex, bot_hex = pair

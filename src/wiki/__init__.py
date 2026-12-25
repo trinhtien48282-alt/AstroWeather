@@ -18,12 +18,21 @@ def summary(titles):
             if e.code == 404:
                 continue
             raise
-        text = (d.get("extract") or "").strip()
+        if not isinstance(d, dict):
+            continue
+        raw = d.get("extract")
+        text = raw.strip() if isinstance(raw, str) else ""
         if d.get("type") == "disambiguation" or not text:
             continue
         if len(text) > MAX_CHARS:
             cut = text.rfind(". ", 0, MAX_CHARS)
             text = text[:cut + 1] if cut > 200 else text[:MAX_CHARS].rstrip() + "..."
-        url = ((d.get("content_urls") or {}).get("desktop") or {}).get("page") or ""
-        return {"title": d.get("title") or t, "extract": text, "url": url}
+        url = ""
+        cu = d.get("content_urls")
+        if isinstance(cu, dict) and isinstance(cu.get("desktop"), dict):
+            page = cu["desktop"].get("page")
+            if isinstance(page, str):
+                url = page
+        title = d.get("title")
+        return {"title": title if isinstance(title, str) and title else t, "extract": text, "url": url}
     return None

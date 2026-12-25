@@ -9,6 +9,7 @@ Tk-compat layer. Semantics kept from Tk/CustomTkinter:
 from __future__ import annotations
 
 import itertools
+import math
 import re
 from types import SimpleNamespace
 
@@ -370,7 +371,16 @@ class SliderWidget(_LayoutMixin, QSlider):
         if width: self.setFixedWidth(width)
     def set(self, value):
         blocked = self.blockSignals(True)  # Tk's set() never fires the command; sky_now() redraws itself
-        self.setValue(round((float(value) - self._lo) / (self._hi - self._lo) * self._steps))
+        try:
+            val = float(value)
+        except (TypeError, ValueError):
+            val = self._lo
+        span = self._hi - self._lo
+        if not math.isfinite(val) or not math.isfinite(span) or span == 0:
+            steps = 0
+        else:
+            steps = round(max(0.0, min(1.0, (val - self._lo) / span)) * self._steps)
+        self.setValue(int(steps))
         self.blockSignals(blocked)
     def get(self): return self._lo + self.value() * (self._hi - self._lo) / self._steps
 
@@ -418,7 +428,17 @@ class ScrollBarWidget(_LayoutMixin, QScrollBar):
         super().__init__(Qt.Orientation.Horizontal if orientation == "horizontal" else Qt.Orientation.Vertical, _host(master)); self._init_layout()
         if command: self.valueChanged.connect(lambda value: command("moveto", value / 10000))
     def set(self, first, last):
-        first = float(first); last = float(last); page = max(1, round((last - first) * 10000))
+        try:
+            first, last = float(first), float(last)
+        except (TypeError, ValueError):
+            first = last = 0.0
+        if not math.isfinite(first):
+            first = 0.0
+        if not math.isfinite(last):
+            last = first
+        first = max(0.0, min(1.0, first))
+        last = max(first, min(1.0, last))
+        page = max(1, round((last - first) * 10000))
         blocked = self.blockSignals(True)
         self.setRange(0, max(0, 10000 - page)); self.setPageStep(page); self.setValue(round(first * 10000))
         self.blockSignals(blocked)

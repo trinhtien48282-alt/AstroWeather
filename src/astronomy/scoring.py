@@ -104,5 +104,8 @@ def moon_score_from_drop(d):
 def ang_sep(ra1, dec1, ra2, dec2):
     """Great-circle separation in degrees (all inputs in degrees)."""
     d1, d2 = rad(dec1), rad(dec2)
-    c = math.sin(d1) * math.sin(d2) + math.cos(d1) * math.cos(d2) * math.cos(rad(ra1 - ra2))
-    return deg(math.acos(clamp(c, -1.0, 1.0)))
+    dra = rad(ra1 - ra2)
+    x = math.cos(d1) * math.sin(dra)
+    y = math.cos(d2) * math.sin(d1) - math.sin(d2) * math.cos(d1) * math.cos(dra)
+    z = math.sin(d1) * math.sin(d2) + math.cos(d1) * math.cos(d2) * math.cos(dra)
+    return deg(math.atan2(math.hypot(x, y), z))

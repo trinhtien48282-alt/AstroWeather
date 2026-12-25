@@ -100,9 +100,11 @@ def load_set(name, directory=None, named=()):
 def get_dsos(named=(), mag_limit=9.0):
     """Lazy, cached per file. -> (DsoSet, error text or ''). Never raises: the chart just shows no extra objects."""
     name = next((f for depth, f in FILES if mag_limit <= depth), FILES[-1][1])
-    if name not in _CACHE:
+    named_key = tuple(sorted((float(ra) % 360.0, float(dec)) for ra, dec in named))
+    key = (name, named_key)
+    if key not in _CACHE:
         try:
-            _CACHE[name] = (load_set(name, named=named), "")
+            _CACHE[key] = (load_set(name, named=named_key), "")
         except (ValueError, OSError) as e:
-            _CACHE[name] = (EMPTY, f"deep-sky data unusable ({name}): {e}")
-    return _CACHE[name]
+            _CACHE[key] = (EMPTY, f"deep-sky data unusable ({name}): {e}")
+    return _CACHE[key]

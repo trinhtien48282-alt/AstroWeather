@@ -18,38 +18,80 @@ from mathutil import clamp, conv_dtemp, conv_wind, deg, mean
 from weather.api import BASE_VARS, UPPER_VARS
 
 
+def _finite_num(value):
+    """Return a finite float from a JSON-like value, or None for malformed/non-finite entries."""
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return result if math.isfinite(result) else None
+
+
+def _timestamp(value):
+    """Unix timestamp as int, rejecting booleans, non-finite values and dates outside calendar range."""
+    if isinstance(value, bool):
+        return None
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(numeric) or not (-62135596800.0 <= numeric <= 253402300799.0):
+        return None
+    return int(numeric)
+
+
 def build_hours(wx, aq, lat, lon):
-    h = wx.get("hourly", {})
-    times = h.get("time", [])
+    def as_dict(value):
+        return value if isinstance(value, dict) else {}
+
+    h = as_dict(as_dict(wx).get("hourly"))
+    times = h.get("time")
+    if not isinstance(times, list):
+        times = []
     n = len(times)
+    ts_vals = [_timestamp(value) for value in times]
 
     def col(src, name):
         arr = src.get(name) if src else None
         return arr if isinstance(arr, list) and len(arr) == n else [None] * n
 
-    aq_h = (aq or {}).get("hourly", {}) if aq else {}
-    aq_index = {int(t): i for i, t in enumerate(aq_h.get("time", []))}
+    aq_h = as_dict(as_dict(aq).get("hourly"))
+    aq_times = aq_h.get("time")
+    if not isinstance(aq_times, list):
+        aq_times = []
+    aq_n = len(aq_times)
+    aq_index = {}
+    for i, t in enumerate(aq_times):
+        ts_key = _timestamp(t)
+        if ts_key is not None:
+            aq_index[ts_key] = i
 
     def aq_val(name, ts):
         arr = aq_h.get(name)
         i = aq_index.get(ts)
-        return arr[i] if arr and i is not None and i < len(arr) else None
+        if not isinstance(arr, list) or len(arr) != aq_n or i is None:
+            return None
+        return _finite_num(arr[i])
 
     cols = {k: col(h, k) for k in BASE_VARS + UPPER_VARS}
     pre = None
-    if use_numpy() and n:  # one vectorised pass instead of a Sun + Moon calculation per hour
-        pre = sky_series(np.array([int(t) for t in times], dtype=float), lat, lon)
+    if use_numpy() and n and all(ts is not None for ts in ts_vals):  # one vectorised pass instead of per-hour Sun+Moon
+        pre = sky_series(np.array(ts_vals, dtype=float), lat, lon)
     hours, prev_temp = [], None
     for i in range(n):
-        ts = int(times[i])
-        t, cloud = cols["temperature_2m"][i], cols["cloud_cover"][i]
+        ts = ts_vals[i]
+        if ts is None:
+            continue
+        t, cloud = _finite_num(cols["temperature_2m"][i]), _finite_num(cols["cloud_cover"][i])
         if t is None or cloud is None:
             continue
-        rh, dew = cols["relative_humidity_2m"][i], cols["dew_point_2m"][i]
-        wind, gust = cols["wind_speed_10m"][i] or 0.0, cols["wind_gusts_10m"][i] or 0.0
-        vis = cols["visibility"][i]
+        rh, dew = _finite_num(cols["relative_humidity_2m"][i]), _finite_num(cols["dew_point_2m"][i])
+        wind, gust = _finite_num(cols["wind_speed_10m"][i]) or 0.0, _finite_num(cols["wind_gusts_10m"][i]) or 0.0
+        vis = _finite_num(cols["visibility"][i])
         vis_km = vis / 1000.0 if vis is not None else None
-        jets = [cols[k][i] for k in UPPER_VARS if cols[k][i] is not None]
+        jets = [v for k in UPPER_VARS if (v := _finite_num(cols[k][i])) is not None]
         jet_ms = max(jets) / 3.6 if jets else None
         aod, pm25 = aq_val("aerosol_optical_depth", ts), aq_val("pm2_5", ts)
         spread = (t - dew) if dew is not None else None
@@ -62,11 +104,17 @@ def build_hours(wx, aq, lat, lon):
         else:
             s_alt = sun_altitude(ts, lat, lon)
             mi = moon_info(ts, lat, lon)
-        pp = cols["precipitation_probability"][i] or 0.0
-        precip = cols["precipitation"][i] or 0.0
+        pp = _finite_num(cols["precipitation_probability"][i]) or 0.0
+        precip = _finite_num(cols["precipitation"][i]) or 0.0
+        press = _finite_num(cols["surface_pressure"][i])
+        low = _finite_num(cols["cloud_cover_low"][i])
+        mid = _finite_num(cols["cloud_cover_mid"][i])
+        high = _finite_num(cols["cloud_cover_high"][i])
+        wdir = _finite_num(cols["wind_direction_10m"][i])
+        cape = _finite_num(cols["cape"][i])
 
         sc_trans = score_transparency(rh, aod, pm25, vis_km)
-        sc_seeing = score_seeing(jet_ms, wind, gust, dtdt, cols["cape"][i])
+        sc_seeing = score_seeing(jet_ms, wind, gust, dtdt, cape)
         sc_dew, sc_wind = score_dew(spread), score_wind(wind, gust)
         sc_moon = moon_score_from_drop(moon_drop(mi["illum"], mi["alt"], 60.0))  # typical 60 deg separation
         gate = (1.0 - clamp(cloud, 0, 100) / 100.0) ** 1.2
@@ -77,10 +125,10 @@ def build_hours(wx, aq, lat, lon):
         dso = (0.32 * sc_trans + 0.30 * sc_moon + 0.14 * sc_wind + 0.12 * sc_dew + 0.12 * sc_seeing) * gate if s_alt < -12 else 0.0
         planet = (0.45 * sc_seeing + 0.20 * sc_trans + 0.15 * sc_wind + 0.10 * sc_dew + 10.0) * gate if s_alt < -6 else 0.0
         hours.append({
-            "ts": ts, "temp": t, "rh": rh, "dew": dew, "spread": spread, "press": cols["surface_pressure"][i],
-            "pp": pp, "precip": precip, "cloud": cloud, "low": cols["cloud_cover_low"][i],
-            "mid": cols["cloud_cover_mid"][i], "high": cols["cloud_cover_high"][i], "vis_km": vis_km,
-            "wind": wind, "gust": gust, "wdir": cols["wind_direction_10m"][i], "cape": cols["cape"][i],
+            "ts": ts, "temp": t, "rh": rh, "dew": dew, "spread": spread, "press": press,
+            "pp": pp, "precip": precip, "cloud": cloud, "low": low,
+            "mid": mid, "high": high, "vis_km": vis_km,
+            "wind": wind, "gust": gust, "wdir": wdir, "cape": cape,
             "jet": jet_ms, "aod": aod, "pm25": pm25, "dtdt": dtdt,
             "sun_alt": s_alt, "moon_alt": mi["alt"], "moon_illum": mi["illum"],
             "dark": 0 if s_alt > -0.833 else 1 if s_alt > -6 else 2 if s_alt > -12 else 3 if s_alt > -18 else 4,
@@ -190,9 +238,12 @@ def pick_window(hours, now_ts, length=2):
 
 
 def analyze(wx, aq, cfg, now_ts):
+    wx = wx if isinstance(wx, dict) else {}
+    aq = aq if isinstance(aq, dict) else None
     lat, lon = float(cfg["location"]["lat"]), float(cfg["location"]["lon"])
     nelm = BORTLE_NELM.get(int(cfg["bortle"]), 5.6)
-    off = int(wx.get("utc_offset_seconds", 0) or 0)
+    off_raw = _finite_num(wx.get("utc_offset_seconds", 0))
+    off = int(clamp(off_raw, -86399.0, 86399.0)) if off_raw is not None else 0
     hours = build_hours(wx, aq, lat, lon)
     if not hours:
         raise ValueError("The weather service returned no usable hourly data.")
@@ -273,10 +324,14 @@ def build_insights(tn, moon, cfg, combos, off):
                 f"Transparency {tr:.0f}/100{note}. " + ("Faint nebulae and galaxies should pop." if tr >= 70 else
                                                        "Haze will wash out faint objects; favour bright targets." if tr < 45 else
                                                        "Decent, but not perfect for faint fuzzies.")))
-    se = tn["seeing"]
-    jet = f", jet stream about {tn['jet']:.0f} m/s" if tn["jet"] is not None else ""
-    ins.append(("good" if se >= 70 else "info" if se >= 45 else "warn",
-                f"Seeing estimate {seeing_label(se)} (about {tn['fwhm']:.1f} arcsec){jet}."))
+    se = tn.get("seeing")
+    fwhm = tn.get("fwhm")
+    jet = f", jet stream about {tn['jet']:.0f} m/s" if tn.get("jet") is not None else ""
+    if se is None or fwhm is None:
+        ins.append(("info", f"Seeing estimate unavailable{jet}."))
+    else:
+        ins.append(("good" if se >= 70 else "info" if se >= 45 else "warn",
+                    f"Seeing estimate {seeing_label(se)} (about {fwhm:.1f} arcsec){jet}."))
     cap = tn["cap"]
     useful = [c for c in combos if c["mag"] <= cap]
     if useful:

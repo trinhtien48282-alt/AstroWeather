@@ -36,7 +36,10 @@ def _features(doc, what):
 
 
 def _fid(f, what):
-    cid = f.get("id") or (f.get("properties") or {}).get("desig")
+    if not isinstance(f, dict):
+        raise ValueError(f"{what}: feature is not an object")
+    props = f.get("properties")
+    cid = f.get("id") or (props.get("desig") if isinstance(props, dict) else None)
     if not isinstance(cid, str) or not cid:
         raise ValueError(f"{what}: feature without an id")
     return cid
@@ -53,10 +56,19 @@ def _key(out, cid):
 
 
 def _point(lon, lat, what):
-    lon, lat = float(lon), float(lat)
-    if not (-180.0 <= lon <= 360.0 and -90.0 <= lat <= 90.0):
+    try:
+        lon, lat = float(lon), float(lat)
+    except (TypeError, ValueError, OverflowError) as e:
+        raise ValueError(f"{what}: invalid coordinate ({lon!r}, {lat!r})") from e
+    if not (math.isfinite(lon) and math.isfinite(lat) and -180.0 <= lon <= 360.0 and -90.0 <= lat <= 90.0):
         raise ValueError(f"{what}: coordinate out of range ({lon}, {lat})")
     return lon % 360.0, lat
+
+
+def _position(value, what):
+    if not isinstance(value, (list, tuple)) or len(value) < 2:
+        raise ValueError(f"{what}: invalid position {value!r}")
+    return value[0], value[1]
 
 
 def parse_lines(doc):
@@ -64,7 +76,8 @@ def parse_lines(doc):
     out = {}
     for f in _features(doc, "lines"):
         cid = _fid(f, "lines")
-        g = f.get("geometry") or {}
+        g = f.get("geometry")
+        g = g if isinstance(g, dict) else {}
         if g.get("type") == "MultiLineString":
             raw = g.get("coordinates")
         elif g.get("type") == "LineString":
@@ -73,7 +86,14 @@ def parse_lines(doc):
             raise ValueError(f"lines: {cid}: unsupported geometry {g.get('type')!r}")
         if not isinstance(raw, list):
             raise ValueError(f"lines: {cid}: no coordinates")
-        out[_key(out, cid)] = [pl for pl in ([_point(p[0], p[1], f"lines {cid}") for p in line] for line in raw) if len(pl) >= 2]
+        polylines = []
+        for line in raw:
+            if not isinstance(line, (list, tuple)):
+                raise ValueError(f"lines: {cid}: invalid line {line!r}")
+            pl = [_point(*_position(p, f"lines {cid}"), f"lines {cid}") for p in line]
+            if len(pl) >= 2:
+                polylines.append(pl)
+        out[_key(out, cid)] = polylines
     return out
 
 
@@ -82,13 +102,15 @@ def parse_names(doc):
     out = {}
     for f in _features(doc, "names"):
         cid = _fid(f, "names")
-        g = f.get("geometry") or {}
+        g = f.get("geometry")
+        g = g if isinstance(g, dict) else {}
         if g.get("type") != "Point":
             raise ValueError(f"names: {cid}: unsupported geometry {g.get('type')!r}")
-        props = f.get("properties") or {}
+        props = f.get("properties")
+        props = props if isinstance(props, dict) else {}
         # "name" is the IAU Latin name ("Triangulum", "Puppis"); "en" is the English gloss ("Triangle", "Poop Deck")
         name = props.get("name") or props.get("la") or cid
-        ra, dec = _point(g["coordinates"][0], g["coordinates"][1], f"names {cid}")
+        ra, dec = _point(*_position(g.get("coordinates"), f"names {cid}"), f"names {cid}")
         out[_key(out, cid)] = (str(name), ra, dec)
     return out
 
@@ -156,7 +178,8 @@ def _centroid(pts):
     n = math.sqrt(x * x + y * y + z * z)
     if n < 1e-9:  # points cancel out: no meaningful centre
         return pts[0]
-    return math.degrees(math.atan2(y, x)) % 360.0, math.degrees(math.asin(z / n))
+    ra = math.degrees(math.atan2(y, x)) % 360.0
+    return (0.0 if ra >= 360.0 else ra), math.degrees(math.asin(max(-1.0, min(1.0, z / n))))
 
 
 def _horizon_cut(alt_up, az_up, alt_dn, az_dn):
@@ -169,7 +192,8 @@ def _horizon_cut(alt_up, az_up, alt_dn, az_dn):
     v1, v2 = vec(alt_up, az_up), vec(alt_dn, az_dn)
     t = v1[2] / (v1[2] - v2[2])
     x, y = v1[0] + t * (v2[0] - v1[0]), v1[1] + t * (v2[1] - v1[1])
-    return math.degrees(math.atan2(x, y)) % 360.0
+    az = math.degrees(math.atan2(x, y)) % 360.0
+    return 0.0 if az >= 360.0 else az
 
 
 EMPTY = ConstellationSet({}, {})

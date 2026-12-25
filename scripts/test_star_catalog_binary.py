@@ -4,14 +4,14 @@ import sys
 
 # Allow running this script directly from the repository.
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "src"))
 
 from astro.star_catalog_binary import (
     StarCatalogBinary,
     validate_against_json,
 )
 
-DATA = ROOT / "data"
+DATA = ROOT / "src" / "astro" / "data"
 
 catalogs = ("stars.6", "stars.8", "stars.14")
 failed = False

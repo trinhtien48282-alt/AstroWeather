@@ -32,6 +32,10 @@ astroweather = "astroweather:main"
 requires = ["uv_build>=0.13.10,<0.14.0"]
 build-backend = "uv_build"
 
+[tool.pytest.ini_options]
+# Only the real test suite; scripts/ holds standalone maintenance scripts.
+testpaths = ["tests"]
+
 [tool.uv.build-backend]
 module-name = [
     "astro", "astronomy", "astroweather", "config", "gui",

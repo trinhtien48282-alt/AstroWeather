@@ -28,17 +28,30 @@ def parse_stars(doc):
         raise ValueError("stars: not a GeoJSON FeatureCollection")
     out = []
     for f in doc["features"]:
-        g, p = f.get("geometry") or {}, f.get("properties") or {}
+        if not isinstance(f, dict):
+            raise ValueError("stars: feature is not an object")
+        sid = f.get("id")
+        g = f.get("geometry")
+        g = g if isinstance(g, dict) else {}
         if g.get("type") != "Point":
-            raise ValueError(f"stars: {f.get('id')}: unsupported geometry {g.get('type')!r}")
-        lon, lat, mag = float(g["coordinates"][0]), float(g["coordinates"][1]), float(p["mag"])
-        if not (-180.0 <= lon <= 360.0 and -90.0 <= lat <= 90.0 and -3.0 <= mag <= 25.0):
-            raise ValueError(f"stars: {f.get('id')}: value out of range ({lon}, {lat}, {mag})")
+            raise ValueError(f"stars: {sid}: unsupported geometry {g.get('type')!r}")
+        p = f.get("properties")
+        p = p if isinstance(p, dict) else {}
+        c = g.get("coordinates")
+        if not isinstance(c, (list, tuple)) or len(c) < 2:
+            raise ValueError(f"stars: {sid}: invalid coordinates {c!r}")
+        try:
+            lon, lat, mag = float(c[0]), float(c[1]), float(p["mag"])
+        except (TypeError, ValueError, KeyError, OverflowError) as e:
+            raise ValueError(f"stars: {sid}: invalid values ({e})") from e
+        if not (math.isfinite(lon) and math.isfinite(lat) and math.isfinite(mag)
+                and -180.0 <= lon <= 360.0 and -90.0 <= lat <= 90.0 and -3.0 <= mag <= 25.0):
+            raise ValueError(f"stars: {sid}: value out of range ({lon}, {lat}, {mag})")
         try:
             bv = float(p.get("bv"))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             bv = None
-        out.append((f.get("id"), lon % 360.0, lat, mag, bv))
+        out.append((sid, lon % 360.0, lat, mag, bv))
     return out
 
 
@@ -127,17 +140,20 @@ def get_stars(named=(), mag_limit=6.0):
     """Lazy, cached per level. -> (StarSet, error text or ''). Never raises: the chart just shows no faint stars.
     Uses the shallowest available level that reaches mag_limit (a limit is a prefix of the sorted set)."""
     err = ""
+    named_key = tuple(sorted((float(ra) % 360.0, float(dec)) for ra, dec in named))
     # deep enough first, then deeper, then the deepest shallower one that exists (never 'no stars' just because stars.8 is absent)
     for name in [n for d, n in LEVELS if d >= mag_limit] + [n for d, n in reversed(LEVELS) if d < mag_limit]:
-        if name not in _CACHE:
+        key = (name, named_key)
+        if key not in _CACHE:
             try:
-                got = _load_level(name, named)
+                got = _load_level(name, named_key)
                 if got is not None:
                     got.level = name
-                _CACHE[name] = (got, "")
-            except (ValueError, OSError, KeyError, TypeError, struct.error) as e:
-                _CACHE[name] = (None, f"star data unusable ({name}): {e}")
-        st, e = _CACHE[name]
+                _CACHE[key] = (got, "")
+            except (ValueError, OSError, KeyError, TypeError, IndexError, AttributeError,
+                    OverflowError, struct.error) as e:
+                _CACHE[key] = (None, f"star data unusable ({name}): {e}")
+        st, e = _CACHE[key]
         if st is not None:
             return st, err
         err = err or e

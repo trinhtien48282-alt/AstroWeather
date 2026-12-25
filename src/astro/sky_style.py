@@ -43,7 +43,8 @@ def bv_color(bv):
 def moon_color(alt):
     """RGB of the Moon at altitude `alt` (deg): white-yellow high up, orange-red near the horizon.
     Relative reddening 10**(-0.4*dk*(X-1)) with dk = (0, 0.08, 0.22) mag/airmass for R, G, B and X capped at 10."""
-    x = min(10.0, 1.0 / math.sin(math.radians(max(alt, 5.0))) - 0.0)
+    alt = 5.0 if alt is None or alt != alt else min(90.0, max(5.0, alt))
+    x = min(10.0, 1.0 / math.sin(math.radians(alt)) - 0.0)
     x = max(1.0, x)
     t = (1.0, 10 ** (-0.4 * 0.08 * (x - 1)), 10 ** (-0.4 * 0.22 * (x - 1)))
     return tuple(max(0, min(255, round(MOON_BASE[i] * t[i]))) for i in range(3))
@@ -51,6 +52,8 @@ def moon_color(alt):
 
 def sky_colors(sun_alt, n):
     """n RGB colours from the zenith (index 0) to the horizon (index n-1) for a given Sun altitude."""
+    if sun_alt != sun_alt:  # NaN: unknown sunlight is treated as night rather than left unbound
+        sun_alt = SKY_STOPS[-1][0]
     if sun_alt >= SKY_STOPS[0][0]:
         z, h = SKY_STOPS[0][1]
     elif sun_alt <= SKY_STOPS[-1][0]:
@@ -77,7 +80,14 @@ def moon_phase_spans(radius, illum, rows=None):
     """Lit part of the Moon disc as horizontal spans [(y, x0, x1)] in a frame where the lit side is +x.
     illum is the lit fraction 0..1. The terminator is an ellipse with semi-axis (2k-1)*w per row, so lit area = k * disc.
     The caller rotates the spans towards the Sun and mirrors them if needed."""
-    rows = rows or max(8, int(radius * 2))
+    if not math.isfinite(radius) or radius <= 0:
+        return []
+    if illum is None or not math.isfinite(illum):
+        illum = 0.0
+    illum = min(1.0, max(0.0, illum))
+    rows = max(8, int(radius * 2)) if rows is None else rows
+    if rows <= 0:
+        return []
     out = []
     for i in range(rows):
         y = -radius + (i + 0.5) * (2.0 * radius / rows)

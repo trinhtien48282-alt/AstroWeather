@@ -27,6 +27,8 @@ PERF = {"numpy": True, "astropy": False}
 
 def apply_perf(cfg):
     p = cfg.get("perf", {}) if isinstance(cfg, dict) else {}
+    if not isinstance(p, dict):
+        p = {}
     PERF["numpy"] = bool(p.get("numpy", True))
     PERF["astropy"] = bool(p.get("astropy", False))
 
@@ -76,8 +78,11 @@ def np_precess(ra, dec, jd):
 
 def np_sep(ra1, dec1, ra2, dec2):
     d1, d2 = np.radians(dec1), np.radians(dec2)
-    c = np.sin(d1) * np.sin(d2) + np.cos(d1) * np.cos(d2) * np.cos(np.radians(ra1 - ra2))
-    return np.degrees(np.arccos(np.clip(c, -1.0, 1.0)))
+    dra = np.radians(ra1 - ra2)
+    x = np.cos(d1) * np.sin(dra)
+    y = np.cos(d2) * np.sin(d1) - np.sin(d2) * np.cos(d1) * np.cos(dra)
+    z = np.sin(d1) * np.sin(d2) + np.cos(d1) * np.cos(d2) * np.cos(dra)
+    return np.degrees(np.arctan2(np.hypot(x, y), z))
 
 
 def np_sun(jd):

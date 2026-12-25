@@ -313,7 +313,13 @@ class SkyPage:
         self.sky_kick()
 
     def on_star_limit(self, value):
-        self.cfg["sky"]["star_mag_limit"] = round(float(value), 1)
+        try:
+            mag = float(value)
+        except (TypeError, ValueError, OverflowError):
+            mag = self.cfg["sky"].get("star_mag_limit", 5.6)
+        if not math.isfinite(mag):
+            mag = self.cfg["sky"].get("star_mag_limit", 5.6)
+        self.cfg["sky"]["star_mag_limit"] = round(clamp(mag, 0.0, 8.0), 1)
         self.sky_kick()
         if getattr(self, "_star_save", None):
             self.after_cancel(self._star_save)
@@ -323,9 +329,16 @@ class SkyPage:
 
     def sky_set_star_limit(self, v):
         """Bortle changed: the chart shows stars down to that sky's naked-eye limit."""
-        self.cfg["sky"]["star_mag_limit"] = v
-        if "sky" in self.built:
-            self.star_slider.set(v)
+        try:
+            mag = float(v)
+        except (TypeError, ValueError, OverflowError):
+            mag = self.cfg["sky"].get("star_mag_limit", 5.6)
+        if not math.isfinite(mag):
+            mag = self.cfg["sky"].get("star_mag_limit", 5.6)
+        mag = clamp(mag, 0.0, 8.0)
+        self.cfg["sky"]["star_mag_limit"] = mag
+        if "sky" in getattr(self, "built", ()):
+            self.star_slider.set(mag)
             self.sky_kick()
 
     def sky_clamp_pan(self):

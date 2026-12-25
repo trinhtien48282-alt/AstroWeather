@@ -72,8 +72,20 @@ def _pack(ts, sun_alt, m_alt, illum, A, Z, S, info, engine):
             "az": np.vstack(Z), "sep": np.vstack(S), "info": info, "engine": engine}
 
 
+def _finite_number(value, default=None):
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return result if math.isfinite(result) else default
+
+
 def positions_numpy(ts, lat, lon):
     n = len(ts)
+    if n == 0:
+        raise ValueError("At least one planner time sample is required.")
     jd = np_jd(ts)
     sun = np_sun(jd)
     sun_alt = np_altaz(sun["ra"], sun["dec"], jd, lat, lon)[0]
@@ -97,7 +109,11 @@ def positions_numpy(ts, lat, lon):
 def positions_scalar(ts, lat, lon):
     """Same output as positions_numpy, computed one value at a time (the 'acceleration off' path)."""
     n = len(ts)
+    if n == 0:
+        raise ValueError("At least one planner time sample is required.")
     tsl = [float(t) for t in ts]
+    if not all(math.isfinite(t) for t in tsl):
+        raise ValueError("Planner time samples must be finite.")
     jd_mid = jd_from_ts(tsl[n // 2])
     cat = [precess(o["ra"] * 15.0, o["dec"], jd_mid) for o in CATALOG]
     m_cnt = len(CATALOG)
@@ -149,6 +165,8 @@ def positions_astropy(ts, lat, lon, elev=0.0, pressure=0.0):
     if not ap:
         raise RuntimeError("Astropy is not installed")
     u, n = ap["u"], len(ts)
+    if n == 0:
+        raise ValueError("At least one planner time sample is required.")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         t = ap["Time"](np.asarray(ts, dtype=float), format="unix")
@@ -185,6 +203,10 @@ def positions_astropy(ts, lat, lon, elev=0.0, pressure=0.0):
 
 def compute_positions(ts, lat, lon, elev=0.0, pressure=1013.0):
     """Pick the engine: Astropy (if enabled and working) > NumPy > pure Python. Returns (positions, name, note)."""
+    if len(ts) == 0:
+        raise ValueError("At least one planner time sample is required.")
+    if not all(math.isfinite(float(t)) for t in ts):
+        raise ValueError("Planner time samples must be finite.")
     note = ""
     if PERF["astropy"] and HAVE_ASTROPY:
         try:
@@ -251,6 +273,39 @@ def run_planner(t0, t1, hours, cfg, off, min_alt=30.0, step_s=600.0, elev=0.0, k
     """Rank every target over [t0, t1]. Vectorised over targets x time samples."""
     if not HAVE_NUMPY:
         raise RuntimeError("The planner needs NumPy: pip install numpy")
+    if not isinstance(hours, (list, tuple)) or not hours:
+        raise ValueError("No forecast hours are available for the planner.")
+    clean_hours = []
+    for h in hours:
+        if not isinstance(h, dict):
+            raise ValueError("Forecast hours contain a malformed entry.")
+        ts_val = _finite_number(h.get("ts"))
+        if ts_val is None:
+            raise ValueError("Forecast hours contain an invalid timestamp.")
+        clean_hours.append((ts_val, h))
+    clean_hours.sort(key=lambda pair: pair[0])
+    hours = [h for _ts, h in clean_hours]
+    try:
+        t0, t1, min_alt, step_s = float(t0), float(t1), float(min_alt), float(step_s)
+    except (TypeError, ValueError, OverflowError) as e:
+        raise ValueError("Planner time range, minimum altitude and step must be numeric.") from e
+    if not all(math.isfinite(v) for v in (t0, t1, min_alt, step_s)):
+        raise ValueError("Planner time range, minimum altitude and step must be finite.")
+    if step_s <= 0:
+        raise ValueError("Planner step must be positive.")
+    if not -90.0 <= min_alt <= 90.0:
+        raise ValueError("Planner minimum altitude must be between -90 and 90 degrees.")
+    try:
+        off = int(off)
+    except (TypeError, ValueError, OverflowError):
+        off = 0
+    off = max(-86399, min(86399, off))
+    try:
+        elev = float(elev)
+    except (TypeError, ValueError, OverflowError):
+        elev = 0.0
+    if not math.isfinite(elev):
+        elev = 0.0
     tc = time.perf_counter()
     lat, lon = float(cfg["location"]["lat"]), float(cfg["location"]["lon"])
     nelm = BORTLE_NELM.get(int(cfg["bortle"]), 5.6)
@@ -259,20 +314,27 @@ def run_planner(t0, t1, hours, cfg, off, min_alt=30.0, step_s=600.0, elev=0.0, k
     obs = float(sc.get("obstruction_mm", 0) or 0)
     ap_eff = math.sqrt(max(ap * ap - obs * obs, 1.0))
     combos = build_combos(sc, cfg["eyepieces"], cfg["barlows"])
-    t0, t1 = max(t0, hours[0]["ts"]), min(t1, hours[-1]["ts"] + 3599)
+    hts = np.array([_finite_number(h["ts"]) for h in hours], dtype=float)
+    t0, t1 = max(t0, float(hts[0])), min(t1, float(hts[-1]) + 3599)
     if t1 - t0 < 1800:
         raise ValueError("Pick a range of at least 30 minutes inside the forecast window.")
     step_s = max(step_s, (t1 - t0) / 2500.0)
     ts = np.arange(t0, t1, step_s, dtype=float)
-    pressure = mean([h["press"] for h in hours if h.get("press")]) or 1013.0
+    press_vals = [v for h in hours if (v := _finite_number(h.get("press"))) not in (None, 0.0)]
+    pressure = mean(press_vals) or 1013.0
     tp = time.perf_counter()
     pos, engine, note = compute_positions(ts, lat, lon, elev, pressure)
     t_pos = time.perf_counter() - tp
 
-    hts = np.array([h["ts"] for h in hours], dtype=float)
-
     def wx(key, default=0.0):
-        return np.interp(ts, hts, np.array([default if h.get(key) is None else h[key] for h in hours], dtype=float))
+        vals = []
+        for h in hours:
+            raw = h.get(key)
+            value = _finite_number(default if raw is None else raw)
+            if value is None:
+                raise ValueError(f"Forecast hour has an invalid {key!r} value.")
+            vals.append(value)
+        return np.interp(ts, hts, np.array(vals, dtype=float))
     cloud, trans, seeing, gate = wx("cloud"), wx("sc_trans"), wx("sc_seeing"), wx("gate", 1.0)
     side = 0.6 * wx("sc_wind", 100.0) + 0.4 * wx("sc_dew", 60.0)
 
