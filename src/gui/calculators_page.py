@@ -9,7 +9,7 @@ from astronomy.camera import camera_numbers, PHONE_PRESETS
 from astronomy.optics import build_combos, drift_seconds, fmt_angle, quality_note, scope_numbers
 from astronomy.scoring import BORTLE_NELM
 from config import save_config
-from gui.theme import CAM_MODES, CARD, DEEP
+from gui.theme import CAM_MODES, CARD, CARD_RADIUS, DEEP, MUTED
 
 
 class CalculatorsPage:
@@ -26,10 +26,11 @@ class CalculatorsPage:
         t = qt.ScrollableFrame(tabs.tab("Your setup"), fg_color="transparent")
         t.pack(fill="both", expand=True)
         c = self.card(t, "Optics")
-        self.out["specs"] = qt.Label(c, text="", font=self.f_mono, justify="left", anchor="w")
-        self.out["specs"].pack(anchor="w", padx=14, pady=(0, 8))
+        self.out["specs"] = qt.Label(c, text="", font=self.f_mono, justify="left", anchor="w", wraplength=1000)
+        self.out["specs"].pack(fill="x", padx=14, pady=(0, 8))
         c = self.card(t, "Eyepiece and Barlow combinations")
-        self.box_combos = qt.TextBox(c, height=220, font=self.f_mono, fg_color=DEEP, state="disabled", wrap="none")
+        self.box_combos = qt.TextBox(c, height=220, font=self.f_mono, fg_color=DEEP, state="disabled", wrap="none",
+                                     tooltip="Every eyepiece and Barlow combination with magnification, exit pupil and true field")
         self.box_combos.pack(fill="x", padx=12, pady=(0, 10))
         # ---- calculators (compact 2-column grid)
         t = qt.ScrollableFrame(tabs.tab("Calculators"), fg_color="transparent")
@@ -40,52 +41,52 @@ class CalculatorsPage:
         grid.grid_columnconfigure(1, weight=1, uniform="calc")
 
         def grid_card(r_i, c_i, title, colspan=1):
-            f = qt.Frame(grid, fg_color=CARD, corner_radius=10)
+            f = qt.Frame(grid, fg_color=CARD, corner_radius=CARD_RADIUS)
             f.grid(row=r_i, column=c_i, columnspan=colspan, sticky="nsew", padx=4, pady=4)
             qt.Label(f, text=title, font=self.f_h2).pack(anchor="w", padx=14, pady=(8, 3))
             return f
 
         c = grid_card(0, 0, "Magnification, pupil & FOV")
-        self.entry_row(c, "ep_fl", "Eyepiece focal length (mm)", 12.5, label_w=200)
-        self.entry_row(c, "ep_afov", "Eyepiece AFOV (deg)", 35, label_w=200)
-        self.entry_row(c, "ep_barlow", "Barlow factor (1 = none)", 1, label_w=200)
+        self.entry_row(c, "ep_fl", "Eyepiece focal length (mm)", 12.5, label_w=185)
+        self.entry_row(c, "ep_afov", "Eyepiece AFOV (deg)", 35, label_w=185)
+        self.entry_row(c, "ep_barlow", "Barlow factor (1 = none)", 1, label_w=185)
         self.out_label(c, "mag")
 
         c = grid_card(0, 1, "Will it fit? (size vs. field)")
-        self.entry_row(c, "fit_size", "Target size (arcmin)", 30, label_w=170)
+        self.entry_row(c, "fit_size", "Target size (arcmin)", 30, label_w=185)
         self.out_label(c, "fit")
 
         c = grid_card(1, 0, "Angles and arcs")
         row = qt.Frame(c, fg_color="transparent")
         row.pack(fill="x", padx=14, pady=2)
-        qt.Label(row, text="Convert angle", width=130, anchor="w", font=self.f_ui).pack(side="left")
-        e = qt.Entry(row, width=72, font=self.f_ui)
+        qt.Label(row, text="Convert angle", width=185, anchor="w", font=self.f_ui).pack(side="left")
+        e = qt.Entry(row, width=85, font=self.f_ui, tooltip="Angle value to convert")
         e.insert(0, "1")
         e.pack(side="left")
         e.bind("<KeyRelease>", lambda ev: self.schedule_calcs())
         self.ent["ang_val"] = e
         om = qt.ComboBox(row, values=["degrees", "arcminutes", "arcseconds", "radians"], width=112,
-                               command=lambda v: self.update_calcs())
+                               command=lambda v: self.update_calcs(), tooltip="Unit of the angle value")
         om.set("degrees")
-        om.pack(side="left", padx=6)
+        om.pack(side="left", padx=(6, 0))
         self.opt["ang_unit"] = om
         self.out_label(c, "ang")
-        self.entry_row(c, "phys_size", "Real size (km)", 100, label_w=130)
+        self.entry_row(c, "phys_size", "Real size (km)", 100, label_w=185)
         row = qt.Frame(c, fg_color="transparent")
         row.pack(fill="x", padx=14, pady=2)
-        qt.Label(row, text="Distance (km)", width=130, anchor="w", font=self.f_ui).pack(side="left")
-        e = qt.Entry(row, width=100, font=self.f_ui)
+        qt.Label(row, text="Distance (km)", width=185, anchor="w", font=self.f_ui).pack(side="left")
+        e = qt.Entry(row, width=85, font=self.f_ui, tooltip="Distance to the object in kilometres")
         e.insert(0, "384400")
         e.pack(side="left")
         e.bind("<KeyRelease>", lambda ev: self.schedule_calcs())
         self.ent["phys_dist"] = e
-        qt.Button(row, text="Moon (now)", width=88, font=self.f_small, fg_color="#2b2b2b", hover_color="#3a3a3a",
-                      command=self.preset_moon).pack(side="left", padx=6)
+        qt.Button(row, text="Moon (now)", width=88, height=30, variant="secondary", font=self.f_small,
+                      tooltip="Fill the distance with the Moon's current distance", command=self.preset_moon).pack(side="left", padx=6)
         self.out_label(c, "phys")
 
         c = grid_card(1, 1, "Resolution & double stars")
-        self.entry_row(c, "dbl_sep", "Double separation (arcsec)", 4, label_w=200)
-        self.entry_row(c, "feat", "Smallest feature (arcsec)", 2, label_w=200)
+        self.entry_row(c, "dbl_sep", "Double separation (arcsec)", 4, label_w=185)
+        self.entry_row(c, "feat", "Smallest feature (arcsec)", 2, label_w=185)
         self.out_label(c, "res")
 
         c = grid_card(2, 0, "Drift time (manual tracking on an AZ mount)", colspan=2)
@@ -98,18 +99,22 @@ class CalculatorsPage:
         c = self.card(t, "Imaging through the telescope")
         row = qt.Frame(c, fg_color="transparent")
         row.pack(fill="x", padx=14, pady=2)
-        qt.Label(row, text="Camera preset", width=130, anchor="w", font=self.f_ui).pack(side="left")
-        om = qt.ComboBox(row, values=list(PHONE_PRESETS), width=310, command=self.on_cam_preset)
+        qt.Label(row, text="Camera preset", width=185, anchor="w", font=self.f_ui).pack(side="left")
+        om = qt.ComboBox(row, values=list(PHONE_PRESETS), width=310, command=self.on_cam_preset,
+                         tooltip="Fill the camera numbers from a known phone preset")
         om.set(self.cfg.get("camera", {}).get("preset", "Custom"))
-        om.pack(side="left", padx=(0, 18))
+        om.pack(side="left")
         self.opt["cam_preset"] = om
-        qt.Label(row, text="Mode", width=55, anchor="w", font=self.f_ui).pack(side="left")
-        om = qt.ComboBox(row, values=CAM_MODES, width=280, command=lambda v: self.update_calcs())
+        row = qt.Frame(c, fg_color="transparent")
+        row.pack(fill="x", padx=14, pady=2)
+        qt.Label(row, text="Mode", width=185, anchor="w", font=self.f_ui).pack(side="left")
+        om = qt.ComboBox(row, values=CAM_MODES, width=310, command=lambda v: self.update_calcs(),
+                         tooltip="Prime focus uses the telescope alone; afocal adds the phone lens through an eyepiece")
         om.set(CAM_MODES[0])
         om.pack(side="left")
         self.opt["cam_mode"] = om
-        self.cam_note = qt.Label(c, text="", font=self.f_small, text_color="#8a93a6", anchor="w", justify="left", wraplength=820)
-        self.cam_note.pack(anchor="w", padx=14, pady=(2, 4))
+        self.cam_note = qt.Label(c, text="", font=self.f_small, text_color=MUTED, anchor="w", justify="left", wraplength=1000)
+        self.cam_note.pack(fill="x", padx=14, pady=(2, 4))
 
         cgrid = qt.Frame(c, fg_color="transparent")
         cgrid.pack(fill="x", padx=14, pady=(0, 4))
@@ -128,8 +133,8 @@ class CalculatorsPage:
         )
         for r_i, c_i, key, label, default in cam_fields:
             qt.Label(cgrid, text=label, width=185, anchor="w", font=self.f_ui).grid(
-                row=r_i, column=c_i, sticky="w", padx=(0 if c_i == 0 else 20, 6), pady=2)
-            e = qt.Entry(cgrid, width=90, font=self.f_ui)
+                row=r_i, column=c_i, sticky="w", padx=(0 if c_i == 0 else 20, 0), pady=2)
+            e = qt.Entry(cgrid, width=85, font=self.f_ui, tooltip=label)
             e.insert(0, str(default))
             e.grid(row=r_i, column=c_i + 1, sticky="w", pady=2)
             e.bind("<KeyRelease>", lambda ev: self.schedule_calcs())
@@ -139,11 +144,11 @@ class CalculatorsPage:
         if self.cfg.get("camera", {}).get("preset", "Custom") != "Custom":
             self.apply_cam_preset(self.cfg["camera"]["preset"])
 
-    def entry_row(self, parent, key, label, default, width=85, label_w=220):
+    def entry_row(self, parent, key, label, default, width=85, label_w=185):
         row = qt.Frame(parent, fg_color="transparent")
         row.pack(fill="x", padx=14, pady=2)
         qt.Label(row, text=label, width=label_w, anchor="w", font=self.f_ui).pack(side="left")
-        e = qt.Entry(row, width=width, font=self.f_ui)
+        e = qt.Entry(row, width=width, font=self.f_ui, tooltip=label)
         e.insert(0, str(default))
         e.pack(side="left")
         e.bind("<KeyRelease>", lambda ev: self.schedule_calcs())
@@ -151,8 +156,8 @@ class CalculatorsPage:
         return e
 
     def out_label(self, parent, key):
-        lbl = qt.Label(parent, text="", font=self.f_mono, justify="left", anchor="w")
-        lbl.pack(anchor="w", padx=14, pady=(4, 8))
+        lbl = qt.Label(parent, text="", font=self.f_mono, justify="left", anchor="w", wraplength=1000)
+        lbl.pack(fill="x", padx=14, pady=(4, 8))
         self.out[key] = lbl
 
     def num(self, key, default=None):
@@ -246,7 +251,7 @@ class CalculatorsPage:
                 tf = cb["tfov"] * 60.0
                 pct = size / tf * 100.0
                 verdict_txt = "fits" if pct <= 90 else "too big"
-                lines.append(f"{cb['label']:<26} field {tf:>5.0f}'   target fills {pct:>4.0f}%   {verdict_txt}")
+                lines.append(f"{cb['label']:<26} field {tf:>5.0f}'   fills {pct:>4.0f}%   {verdict_txt}")
             self.out["fit"].configure(text="\n".join(lines))
         else:
             self.out["fit"].configure(text="Enter a size in arcmin.")

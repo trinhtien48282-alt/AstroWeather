@@ -29,17 +29,33 @@ class SkyConfigTests(unittest.TestCase):
 
     def test_defaults_are_off_and_independent(self):
         sky = self.load_with(None)["sky"]
-        self.assertEqual(sky, {"constellation_lines": False, "constellation_names": False, "star_mag_limit": 5.6})
+        self.assertEqual(sky, {"constellation_lines": False, "constellation_names": False, "star_mag_limit": 5.6,
+                               "clouds": False})
+
+    def test_appearance_defaults_and_sanitization(self):
+        cfg = self.load_with(None)
+        self.assertEqual(cfg["appearance"], {"atmosphere": "full", "clouds": True, "stars": True,
+                                             "motion": True, "reduce_motion": False})
+        cfg = self.load_with({"appearance": {"atmosphere": " Subtle ", "clouds": "yes", "stars": False,
+                                             "motion": 0, "reduce_motion": True}})
+        self.assertEqual(cfg["appearance"], {"atmosphere": "subtle", "clouds": True, "stars": False,
+                                             "motion": True, "reduce_motion": True})
+        cfg = self.load_with({"appearance": {"atmosphere": "neon", "clouds": False}})
+        self.assertEqual(cfg["appearance"], {"atmosphere": "full", "clouds": False, "stars": True,
+                                             "motion": True, "reduce_motion": False})
+        self.assertEqual(self.load_with({"appearance": "oops"})["appearance"]["atmosphere"], "full")
 
     def test_old_config_without_sky_key_gets_defaults_and_keeps_user_values(self):
         cfg = self.load_with({"bortle": 7, "units": {"temp": "F", "wind": "mph"}, "scope": {"aperture": 114.0}})
-        self.assertEqual(cfg["sky"], {"constellation_lines": False, "constellation_names": False, "star_mag_limit": 5.6})
+        self.assertEqual(cfg["sky"], {"constellation_lines": False, "constellation_names": False, "star_mag_limit": 5.6,
+                                      "clouds": False})
         self.assertEqual((cfg["bortle"], cfg["units"]["temp"], cfg["scope"]["aperture"]), (7, "F", 114.0))
         self.assertEqual(cfg["scope"]["focal_length"], 700.0)  # untouched default still filled in
 
     def test_partial_sky_dict_keeps_the_other_default(self):
         sky = self.load_with({"sky": {"constellation_lines": True}})["sky"]
-        self.assertEqual(sky, {"constellation_lines": True, "constellation_names": False, "star_mag_limit": 5.6})
+        self.assertEqual(sky, {"constellation_lines": True, "constellation_names": False, "star_mag_limit": 5.6,
+                               "clouds": False})
 
     def test_toggles_round_trip_through_save(self):
         with tempfile.TemporaryDirectory() as d:
@@ -48,8 +64,13 @@ class SkyConfigTests(unittest.TestCase):
             try:
                 cfg = config.load_config()
                 cfg["sky"]["constellation_names"] = True
+                cfg["sky"]["clouds"] = True
+                cfg["appearance"]["atmosphere"] = "subtle"
                 config.save_config(cfg)
-                self.assertEqual(config.load_config()["sky"], {"constellation_lines": False, "constellation_names": True, "star_mag_limit": 5.6})
+                loaded = config.load_config()
+                self.assertEqual(loaded["sky"], {"constellation_lines": False, "constellation_names": True,
+                                                 "star_mag_limit": 5.6, "clouds": True})
+                self.assertEqual(loaded["appearance"]["atmosphere"], "subtle")
             finally:
                 config.CONFIG_DIR, config.CONFIG_PATH = old
 

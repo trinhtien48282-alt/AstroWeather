@@ -4,8 +4,36 @@ from mathutil import clamp, conv_dtemp, conv_temp, conv_wind  # noqa: F401  (re-
 
 
 CARD = "#1b1b1b"
+SUB_CARD = "#141822"
 DEEP = "#0b1020"
+SIDEBAR = "#101216"
+NAV_ACTIVE = "#232a36"
 ACCENT = "#1f6aa5"
+
+# Shared control/panel tokens: keep colours, radii and state colours in one place so
+# every page renders the same buttons, inputs, panels and muted text.
+CARD_RADIUS = 10
+SUB_CARD_RADIUS = 7
+PANEL_RADIUS = 6
+PANEL_PADDING = 6
+BORDER = "#29334a"
+BORDER_SOFT = "#1e2840"
+ACCENT_HOVER = "#2a7fc4"
+ACCENT_PRESSED = "#185380"
+SECONDARY_BG = "#2b2b2b"
+SECONDARY_HOVER = "#3a3a3a"
+SECONDARY_PRESSED = "#232323"
+GHOST_HOVER = "#232830"
+GHOST_PRESSED = "#1a202b"
+DISABLED_BG = "#1c2432"
+DISABLED_FG = "#6b7390"
+FOCUS = "#5ec8ff"
+TEXT = "#d0d4dc"
+TEXT_BRIGHT = "#e2e8f6"
+TEXT_STRONG = "#f0f4ff"
+MUTED = "#8a93a6"
+INFO = "#a9b8d6"
+SUBTLE = "#6b7390"
 
 PLANET_COLORS = {"Mercury": "#b8b0a0", "Venus": "#fff2c0", "Mars": "#ff8a5c", "Jupiter": "#f0d9a8",
                  "Saturn": "#e8d28a", "Uranus": "#9be8e8", "Neptune": "#7ea0ff"}
@@ -37,7 +65,7 @@ HEAT_ROWS = [("Light", "band"), ("Moon altitude", "moon"), ("Cloud total %", "cl
              ("Seeing (est.)", "seeing"), ("Wind", "wind"), ("Gusts", "gust"), ("Humidity %", "rh"),
              ("Dew margin", "dew"), ("Temperature", "temp"), ("DEEP-SKY score", "dso"), ("PLANETARY score", "planet")]
 CW, RH, HDR, LBLW = 31, 25, 42, 132
-LEVEL_COLORS = {"good": "#4cc38a", "info": "#a9b8d6", "warn": "#e0b84c", "bad": "#e06c6c"}
+LEVEL_COLORS = {"good": "#4cc38a", "info": INFO, "warn": "#e0b84c", "bad": "#e06c6c"}
 
 
 def fmt_temp(c, units):

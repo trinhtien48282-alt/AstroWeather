@@ -17,7 +17,7 @@ from astro.planets import planet_state, PLANETS
 from astro.sun_moon import moon_info, sun_pos
 from astronomy.optics import build_combos, fmt_angle
 from astronomy.scoring import BORTLE_NELM
-from gui.theme import DEEP, PLANET_COLORS
+from gui.theme import DEEP, PLANET_COLORS, TEXT_BRIGHT
 from mathutil import clamp, rad
 from weather.analysis import rank_targets
 from astro.sky_style import bv_color, layer_colors, moon_color, moon_phase_spans, sky_colors
@@ -132,24 +132,29 @@ class SkyPage:
         page.grid_columnconfigure(1, weight=1, minsize=380)
         page.grid_rowconfigure(3, weight=1)
         ctrl = qt.Frame(page, fg_color="transparent")
-        ctrl.grid(row=0, column=0, columnspan=2, sticky="ew", padx=24, pady=(0, 2))
+        ctrl.grid(row=0, column=0, columnspan=2, sticky="ew", padx=18, pady=(0, 2))
         self.lbl_skytime = qt.Label(ctrl, text="", font=self.f_h2, width=210, anchor="w")
         self.lbl_skytime.pack(side="left")
-        self.sky_slider = qt.Slider(ctrl, from_=-3, to=36, number_of_steps=156, width=300, command=self.on_sky_slider)
+        self.sky_slider = qt.Slider(ctrl, from_=-3, to=36, number_of_steps=156, width=300, command=self.on_sky_slider,
+                                    tooltip="Chart time offset from now (-3 to +36 hours)")
         self.sky_slider.set(0)
         self.sky_slider.pack(side="left", padx=10)
-        qt.Button(ctrl, text="Now", width=60, font=self.f_ui, command=self.sky_now).pack(side="left")
-        for text, f in (("-", 1 / 1.5), ("+", 1.5)):
-            qt.Button(ctrl, text=text, width=34, font=self.f_ui, command=lambda f=f: self.sky_zoom_step(f)).pack(side="left", padx=(8, 0))
-        qt.Button(ctrl, text="Fit", width=44, font=self.f_ui, command=self.sky_fit).pack(side="left", padx=(8, 0))
+        qt.Button(ctrl, text="Now", width=60, height=30, variant="primary", font=self.f_ui,
+                  tooltip="Jump the chart back to the current time", command=self.sky_now).pack(side="left")
+        for text, f, tip in (("-", 1 / 1.5, "Zoom out"), ("+", 1.5, "Zoom in")):
+            qt.Button(ctrl, text=text, width=34, height=30, variant="secondary", font=self.f_ui, tooltip=tip,
+                      command=lambda f=f: self.sky_zoom_step(f)).pack(side="left", padx=(8, 0))
+        qt.Button(ctrl, text="Fit", width=44, height=30, variant="secondary", font=self.f_ui,
+                  tooltip="Reset the zoom and pan to show the whole sky", command=self.sky_fit).pack(side="left", padx=(8, 0))
         opts = qt.Frame(page, fg_color="transparent")
-        opts.grid(row=1, column=0, columnspan=2, sticky="ew", padx=24, pady=(0, 2))
-        for key, text in (("constellation_lines", "Lines"), ("constellation_names", "Names")):
+        opts.grid(row=1, column=0, columnspan=2, sticky="ew", padx=18, pady=(0, 2))
+        for key, text, tip in (("constellation_lines", "Lines", "Draw constellation stick figures"),
+                               ("constellation_names", "Names", "Label constellations")):
             var = qt.BoolVar(value=bool(self.cfg["sky"][key]))
-            qt.Switch(opts, text=text, variable=var, font=self.f_small,
+            qt.Switch(opts, text=text, variable=var, font=self.f_small, tooltip=tip,
         command=lambda k=key, v=var: self.on_sky_layer(k, v.get())).pack(side="left", padx=(12, 0))
-        self.lbl_skyinfo = qt.Label(page, text="", font=self.f_small, text_color="#e2e8f6", anchor="w")
-        qt.Label(opts, text="Stars", font=self.f_small).pack(side="left", padx=(12, 4))
+        self.lbl_skyinfo = qt.Label(page, text="", font=self.f_small, text_color=TEXT_BRIGHT, anchor="w")
+        qt.Label(opts, text="Stars", font=self.f_small, text_color=TEXT_BRIGHT).pack(side="left", padx=(12, 4))
         sl = qt.Slider(
             opts,
             from_=0,
@@ -157,35 +162,41 @@ class SkyPage:
             number_of_steps=80,
             width=110,
             command=self.on_star_limit,
+            tooltip="Faintest star magnitude drawn (higher shows more stars)",
         )
         self.star_slider = sl
         sl.set(float(self.cfg["sky"].get("star_mag_limit", 5.6)))
         sl.pack(side="left")
         self.lbl_skyinfo.setSizePolicy(qt.QSizePolicy.Policy.Ignored, qt.QSizePolicy.Policy.Fixed)  # its text changes with time: must not resize the chart
-        self.lbl_skyinfo.grid(row=2, column=0, columnspan=2, sticky="ew", padx=26, pady=(0, 4))
-        self.sky_canvas = qt.Canvas(page, width=380, height=380, bg="#0a0d18", highlightthickness=0)
-        self.sky_canvas.grid(row=3, column=0, sticky="nsew", padx=(24, 8), pady=(0, 14))
+        self.lbl_skyinfo.grid(row=2, column=0, columnspan=2, sticky="ew", padx=18, pady=(0, 4))
+        self.sky_canvas = qt.Canvas(page, width=380, height=380, bg="#0a0d18", highlightthickness=0,
+                                    tooltip="Click an object for details; mouse wheel zooms, drag pans when zoomed in")
+        self.sky_canvas.grid(row=3, column=0, sticky="nsew", padx=(18, 8), pady=(0, 14))
         self.sky_canvas.bind("<Configure>", self.on_sky_resize)
         self.sky_canvas.bind("<MouseWheel>", self.on_sky_wheel)
         self.sky_canvas.bind("<ButtonPress-1>", self.on_sky_press)
         self.sky_canvas.bind("<B1-Motion>", self.on_sky_drag)
         self.sky_canvas.bind("<ButtonRelease-1>", self.on_sky_release)
         right = qt.Frame(page, fg_color="transparent")
-        right.grid(row=3, column=1, sticky="nsew", padx=(6, 24), pady=(0, 14))
+        right.grid(row=3, column=1, sticky="nsew", padx=(6, 18), pady=(0, 14))
         right.grid_columnconfigure(0, weight=1)
         right.grid_rowconfigure(2, weight=1)
-        self.box_info = qt.TextBox(right, height=250, font=self.f_mono, fg_color=DEEP, state="disabled", wrap="word")
+        self.box_info = qt.TextBox(right, height=250, font=self.f_mono, fg_color=DEEP, state="disabled", wrap="word",
+                                   tooltip="Details for the selected sky object and its Wikipedia summary")
         self.box_info.grid(row=0, column=0, sticky="ew", pady=(0, 6))
-        self.btn_wiki = qt.Button(right, text="Open the Wikipedia article", width=190, font=self.f_small, state="disabled",
+        self.btn_wiki = qt.Button(right, text="Open the Wikipedia article", width=190, height=30, variant="secondary",
+                                  font=self.f_small, state="disabled", tooltip="Open this object's Wikipedia article in your browser",
         command=self.open_wiki)
         self.btn_wiki.grid(row=1, column=0, sticky="w", pady=(0, 6))
         tabs = qt.TabView(right)
         tabs.grid(row=2, column=0, sticky="nsew")
         tabs.add("Visible now")
         tabs.add("Legend")
-        self.box_sky = qt.TextBox(tabs.tab("Visible now"), font=self.f_mono, fg_color=DEEP, state="disabled", wrap="none")
+        self.box_sky = qt.TextBox(tabs.tab("Visible now"), font=self.f_mono, fg_color=DEEP, state="disabled", wrap="none",
+                                  tooltip="Targets currently above the horizon in your scope")
         self.box_sky.pack(fill="both", expand=True)
-        self.box_leg = qt.RichTextBox(tabs.tab("Legend"), font=self.f_small, fg_color=DEEP)
+        self.box_leg = qt.RichTextBox(tabs.tab("Legend"), font=self.f_small, fg_color=DEEP,
+                                      tooltip="How to read the sky chart symbols and controls")
         self.box_leg.pack(fill="both", expand=True)
         self.box_leg.setHtml(SKY_LEGEND_HTML)
         self.set_text(self.box_info, "Click an object on the chart to see its details and a Wikipedia summary.\n\n"

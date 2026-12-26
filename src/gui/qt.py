@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import itertools
 import math
+import os
 import re
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, QSize
@@ -20,9 +23,21 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QGrid
     QSizePolicy, QSlider, QTabWidget, QTextBrowser, QVBoxLayout, QWidget, QMessageBox)
 from PySide6.QtWidgets import QStackedWidget
 
+from gui.theme import (ACCENT, ACCENT_HOVER, ACCENT_PRESSED, BORDER, BORDER_SOFT, CARD, DISABLED_BG,
+    DISABLED_FG, DEEP, FOCUS, GHOST_HOVER, GHOST_PRESSED, MUTED, PANEL_PADDING, PANEL_RADIUS, SECONDARY_BG,
+    SECONDARY_HOVER, SECONDARY_PRESSED, TEXT, TEXT_BRIGHT, TEXT_STRONG)
+
+_ASSET_DIR = Path(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))) / "assets"
+_CHECK_ICON = (_ASSET_DIR / "check.svg").as_posix()
 _name_ids = itertools.count(1)
 NO_ALIGN = Qt.AlignmentFlag(0)
 _EXP, _MAX, _PREF = QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred
+
+
+def _panel_style(selector, name, bg):
+    """Shared look for read-only text panels (TextBox and RichTextWidget)."""
+    return (f"{selector}#{name}{{background:{bg};color:{TEXT};border:1px solid {BORDER_SOFT};"
+            f"border-radius:{PANEL_RADIUS}px;padding:{PANEL_PADDING}px;}}")
 
 
 def _host(master):
@@ -256,37 +271,59 @@ class FrameWidget(_LayoutMixin, QFrame):
 
 
 class LabelWidget(_LayoutMixin, QLabel):
-    def __init__(self, master=None, text="", font=None, text_color=None, anchor="center", justify=None, width=0, wraplength=0, **_):
+    def __init__(self, master=None, text="", font=None, text_color=None, anchor="center", justify=None, width=0, wraplength=0,
+                 tooltip=None, **_):
         super().__init__(str(text), _host(master))
         self._init_layout(); self.setFont(_font(font)); self.setAlignment(_alignment(anchor, justify)); self.setWordWrap(bool(wraplength))
         if wraplength: self.setMaximumWidth(int(wraplength))  # Tk wraps at wraplength px, never wider
         if width: self.setFixedWidth(width)
         if text_color: self.setStyleSheet(f"color:{text_color}; background:transparent;")
+        if tooltip: self.setToolTip(str(tooltip))
     def configure(self, **kwargs):
         if "text" in kwargs: self.setText(str(kwargs.pop("text")))
         if "text_color" in kwargs: self.setStyleSheet(f"color:{kwargs.pop('text_color')}; background:transparent;")
         if "font" in kwargs: self.setFont(_font(kwargs.pop("font")))
         if "state" in kwargs: self.setEnabled(kwargs.pop("state") != "disabled")
+        if "tooltip" in kwargs: self.setToolTip(str(kwargs.pop("tooltip")))
     config = configure
     def cget(self, key): return self.text() if key == "text" else None
 
 
 class ButtonWidget(_LayoutMixin, QPushButton):
     def __init__(self, master=None, text="", command=None, font=None, width=0, height=0, fg_color=None, hover_color=None,
-                 text_color=None, anchor="center", state="normal", **_):
+                 text_color=None, anchor="center", state="normal", variant=None, tooltip=None, **_):
         super().__init__(str(text), _host(master))
         self._init_layout(); self._command = command; self.clicked.connect(lambda: self._command and self._command())
         self.setFont(_font(font)); self.setEnabled(state != "disabled")
         if width: self.setMinimumWidth(width)
-        if height: self.setMinimumHeight(height)
+        if height: self.setFixedHeight(int(height))
         self._anchor = anchor
-        self._bg, self._fg, self._hover = fg_color, text_color or "#d0d4dc", hover_color
+        self._variant = variant
+        self._bg, self._fg, self._hover = fg_color, text_color, hover_color
+        if tooltip: self.setToolTip(str(tooltip))
         self._style()
     def _style(self):
-        bg = self._bg; hover = self._hover or (bg if bg and bg != "transparent" else "#232830")
+        variants = {
+            "primary": (ACCENT, ACCENT_HOVER, ACCENT_PRESSED, "#ffffff"),
+            "secondary": (SECONDARY_BG, SECONDARY_HOVER, SECONDARY_PRESSED, TEXT_BRIGHT),
+            "ghost": ("transparent", GHOST_HOVER, GHOST_PRESSED, TEXT),
+        }
+        base_bg, base_hover, base_pressed, base_fg = variants.get(self._variant or "ghost", variants["ghost"])
+        bg = self._bg if self._bg is not None else base_bg
+        if bg == "transparent":
+            bg = "transparent"
+        fg = self._fg if self._fg is not None else (base_fg if bg == base_bg else TEXT)
+        hover = self._hover if self._hover is not None else base_hover
+        pressed = base_pressed if bg == base_bg else hover
+        disabled_bg = "transparent" if bg == "transparent" else DISABLED_BG
         align = "left" if self._anchor == "w" else "center"
-        self.setStyleSheet(f"QPushButton{{background:{bg if bg and bg != 'transparent' else 'transparent'};color:{self._fg};border:0;border-radius:6px;padding:5px 9px;text-align:{align}}} "
-                           f"QPushButton:hover{{background:{hover}}} QPushButton:disabled{{color:#6b7390}}")
+        self.setStyleSheet(
+            f"QPushButton{{background:{bg};color:{fg};border:1px solid transparent;border-radius:6px;padding:5px 9px;text-align:{align};outline:none;}}"
+            f"QPushButton:hover{{background:{hover};}}"
+            f"QPushButton:pressed{{background:{pressed};}}"
+            f"QPushButton:focus{{border:1px solid {FOCUS};}}"
+            f"QPushButton:disabled{{background:{disabled_bg};color:{DISABLED_FG};border:1px solid transparent;}}"
+        )
     def configure(self, **kwargs):
         if "text" in kwargs: self.setText(str(kwargs.pop("text")))
         if "state" in kwargs: self.setEnabled(kwargs.pop("state") != "disabled")
@@ -294,6 +331,7 @@ class ButtonWidget(_LayoutMixin, QPushButton):
         if "fg_color" in kwargs: self._bg = kwargs.pop("fg_color")
         if "text_color" in kwargs: self._fg = kwargs.pop("text_color")
         if "hover_color" in kwargs: self._hover = kwargs.pop("hover_color")
+        if "tooltip" in kwargs: self.setToolTip(str(kwargs.pop("tooltip")))
         self._style()
         if "font" in kwargs: self.setFont(_font(kwargs.pop("font")))
     config = configure
@@ -301,11 +339,12 @@ class ButtonWidget(_LayoutMixin, QPushButton):
 
 
 class EntryWidget(_LayoutMixin, QLineEdit):
-    def __init__(self, master=None, width=0, font=None, placeholder_text=None, **_):
+    def __init__(self, master=None, width=0, font=None, placeholder_text=None, tooltip=None, **_):
         super().__init__(_host(master)); self._init_layout()
         if width: self.setFixedWidth(width)
         if font: self.setFont(_font(font))
         if placeholder_text: self.setPlaceholderText(placeholder_text)
+        if tooltip: self.setToolTip(str(tooltip))
     def get(self): return self.text()
     def insert(self, index, text): self.setCursorPosition(min(int(index), len(self.text()))); super().insert(str(text))
     def delete(self, start, end=None):
@@ -316,16 +355,25 @@ class EntryWidget(_LayoutMixin, QLineEdit):
 
 
 class TextBoxWidget(_LayoutMixin, QPlainTextEdit):
-    def __init__(self, master=None, height=0, font=None, fg_color=None, state="normal", wrap="word", **_):
+    def __init__(self, master=None, height=0, font=None, fg_color=None, state="normal", wrap="word", tooltip=None, **_):
         super().__init__(_host(master)); self._init_layout()
-        if height: self.setMinimumHeight(height)
+        self._preferred_height = int(height) if height else 0
+        if self._preferred_height: self.setMinimumHeight(self._preferred_height)
         if font: self.setFont(_font(font))
         self.setReadOnly(state == "disabled")
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap if wrap == "none" else QPlainTextEdit.LineWrapMode.WidgetWidth)
-        if fg_color: self.setStyleSheet(f"QPlainTextEdit{{background:{fg_color};color:#d0d4dc;border:0;}}")  # selector: keep scrollbars unstyled
+        if fg_color:
+            name = f"aw{next(_name_ids)}"
+            self.setObjectName(name)
+            self.setStyleSheet(_panel_style("QPlainTextEdit", name, fg_color))  # selector: keep scrollbars unstyled
+        if tooltip: self.setToolTip(str(tooltip))
+    def sizeHint(self):
+        hint = super().sizeHint()
+        return QSize(hint.width(), self._preferred_height) if self._preferred_height else hint
     def configure(self, **kwargs):
         if "state" in kwargs: self.setReadOnly(kwargs.pop("state") == "disabled")
         if "font" in kwargs: self.setFont(_font(kwargs.pop("font")))
+        if "tooltip" in kwargs: self.setToolTip(str(kwargs.pop("tooltip")))
     config = configure
     def delete(self, *_): self.clear()
     def insert(self, index, text): self.setPlainText(str(text))
@@ -333,11 +381,12 @@ class TextBoxWidget(_LayoutMixin, QPlainTextEdit):
 
 
 class ComboBoxWidget(_LayoutMixin, QComboBox):
-    def __init__(self, master=None, values=(), width=0, command=None, **_):
+    def __init__(self, master=None, values=(), width=0, command=None, tooltip=None, **_):
         super().__init__(_host(master)); self._init_layout()
         self.addItems([str(v) for v in values]); self._command = command
         if width: self.setFixedWidth(width)
         if command: self.currentTextChanged.connect(command)
+        if tooltip: self.setToolTip(str(tooltip))
     def set(self, value):
         blocked = self.blockSignals(True); self.setCurrentText(str(value)); self.blockSignals(blocked)
     def get(self): return self.currentText()
@@ -351,24 +400,27 @@ class BooleanVar:
 
 
 class SwitchWidget(_LayoutMixin, QCheckBox):
-    def __init__(self, master=None, text="", variable=None, command=None, font=None, state="normal", **_):
+    def __init__(self, master=None, text="", variable=None, command=None, font=None, state="normal", tooltip=None, **_):
         super().__init__(str(text), _host(master)); self._init_layout()
         self.variable = variable or BooleanVar(); self.setChecked(self.variable.get()); self.setEnabled(state != "disabled")
         if font: self.setFont(_font(font))
         self.toggled.connect(self.variable.set)
         if command: self.toggled.connect(lambda _checked: command())
+        if tooltip: self.setToolTip(str(tooltip))
     def configure(self, **kwargs):
         if "state" in kwargs: self.setEnabled(kwargs.pop("state") != "disabled")
         if "text" in kwargs: self.setText(str(kwargs.pop("text")))
+        if "tooltip" in kwargs: self.setToolTip(str(kwargs.pop("tooltip")))
     config = configure
 
 
 class SliderWidget(_LayoutMixin, QSlider):
-    def __init__(self, master=None, from_=0, to=1, number_of_steps=100, command=None, width=0, **_):
+    def __init__(self, master=None, from_=0, to=1, number_of_steps=100, command=None, width=0, tooltip=None, **_):
         super().__init__(Qt.Orientation.Horizontal, _host(master)); self._init_layout()
         self._lo, self._hi = float(from_), float(to); self._steps = max(1, int(number_of_steps)); self._command = command
         self.setRange(0, self._steps); self.valueChanged.connect(lambda n: command(self._lo + n * (self._hi - self._lo) / self._steps) if command else None)
         if width: self.setFixedWidth(width)
+        if tooltip: self.setToolTip(str(tooltip))
     def set(self, value):
         blocked = self.blockSignals(True)  # Tk's set() never fires the command; sky_now() redraws itself
         try:
@@ -446,7 +498,7 @@ class ScrollBarWidget(_LayoutMixin, QScrollBar):
 
 class RichTextWidget(_LayoutMixin, QTextBrowser):
     """Read-only HTML viewer matching AstroWeather's dark theme (used by the Sky Chart Legend tab)."""
-    def __init__(self, master=None, fg_color="#0b1020", font=None, **_):
+    def __init__(self, master=None, fg_color=DEEP, font=None, tooltip=None, **_):
         super().__init__(_host(master)); self._init_layout()
         self.setReadOnly(True); self.setOpenExternalLinks(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
@@ -454,18 +506,22 @@ class RichTextWidget(_LayoutMixin, QTextBrowser):
         if fg_color and fg_color != "transparent":
             name = f"aw{next(_name_ids)}"
             self.setObjectName(name)
-            self.setStyleSheet(f"QTextBrowser#{name}{{background:{fg_color};border:1px solid #1e2840;border-radius:6px;padding:6px;color:#d0d4dc;}}")
+            self.setStyleSheet(_panel_style("QTextBrowser", name, fg_color))
+        if tooltip: self.setToolTip(str(tooltip))
 
 
 class Canvas(_LayoutMixin, QWidget):
     _ids = itertools.count(1)
-    def __init__(self, master=None, width=0, height=0, bg="#0b1020", xscrollincrement=1, **_):
+    def __init__(self, master=None, width=0, height=0, bg=DEEP, xscrollincrement=1, tooltip=None, **_):
         super().__init__(_host(master)); self._init_layout()
-        self.setMinimumSize(width or 120, height or 100); self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        # Requested width/height are a sizeHint only: canvases in resizable panels must be allowed to shrink
+        # below the hint (the pages that need a hard floor set one explicitly).
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._hint = QSize(width or 120, height or 100)  # pack without fill/expand keeps the requested size, like Tk
         self.setMouseTracking(True)                      # Tk <Motion> fires without a button held (altitude-graph crosshair)
         self.bg = bg; self.items = []; self.scroll_width = 0; self.xoff = 0; self._scroll_cb = None; self._bindings = {}; self._increment = xscrollincrement
         self._batch_depth = 0; self._dirty = False
+        if tooltip: self.setToolTip(str(tooltip))
     def begin_batch(self): self._batch_depth += 1
     def end_batch(self):
         if self._batch_depth > 0:
@@ -494,6 +550,9 @@ class Canvas(_LayoutMixin, QWidget):
         x, y = int(e.position().x()) + self.xoff, int(e.position().y()); self._fire("<Motion>", SimpleNamespace(x=x, y=y, delta=0))
         if e.buttons() & Qt.MouseButton.LeftButton: self._fire("<B1-Motion>", SimpleNamespace(x=x, y=y, delta=0))
     def mouseReleaseEvent(self, e): self._fire("<ButtonRelease-1>", SimpleNamespace(x=int(e.position().x()) + self.xoff, y=int(e.position().y()), delta=0))
+    def leaveEvent(self, e):
+        super().leaveEvent(e)
+        self._fire("<Leave>", SimpleNamespace(x=-1, y=-1, delta=0))
     def wheelEvent(self, e):
         delta = e.angleDelta().y()
         if not delta:
@@ -612,23 +671,46 @@ class AppWindowWidget(_LayoutMixin, QWidget):
         palette.setColor(QPalette.ColorRole.Highlight, QColor("#1f6aa5"))
         self._app.setPalette(palette)
         self._app.setStyleSheet(
-            "QWidget{color:#d0d4dc}"
-            " QLineEdit,QComboBox,QPlainTextEdit{background:#10182a;border:1px solid #29334a;border-radius:5px;padding:5px}"
-            " QTabWidget::pane{border:1px solid #29334a}"
-            " QTabBar::tab{padding:8px 14px;background:#111a2d}"
-            " QTabBar::tab:selected{background:#1d2c46}"
-            " QScrollArea{background:transparent;border:none}"
-            " QAbstractScrollArea::corner{background:transparent}"
-            " QScrollBar:vertical{background:transparent;width:10px;margin:2px}"
-            " QScrollBar:horizontal{background:transparent;height:10px;margin:2px}"
-            " QScrollBar::handle:vertical{background:rgba(140,160,200,0.32);border-radius:4px;min-height:28px}"
-            " QScrollBar::handle:horizontal{background:rgba(140,160,200,0.32);border-radius:4px;min-width:28px}"
-            " QScrollBar::handle:vertical:hover,QScrollBar::handle:horizontal:hover{background:rgba(165,190,235,0.55)}"
-            " QScrollBar::handle:vertical:pressed,QScrollBar::handle:horizontal:pressed{background:rgba(94,200,255,0.75)}"
-            " QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0px;width:0px;border:none;background:none}"
-            " QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal{width:0px;height:0px;border:none;background:none}"
+            f"QWidget{{color:{TEXT}}}"
+            f" QToolTip{{background:{CARD};color:{TEXT_BRIGHT};border:1px solid {BORDER};border-radius:4px;padding:4px 6px;}}"
+            f" QLabel:disabled,QCheckBox:disabled{{color:{DISABLED_FG};}}"
+            f" QLineEdit,QComboBox{{background:#10182a;border:1px solid {BORDER};border-radius:5px;padding:5px 8px;color:{TEXT};selection-background-color:{ACCENT};selection-color:#ffffff;}}"
+            f" QLineEdit:focus,QComboBox:focus,QPlainTextEdit:focus,QTextBrowser:focus{{border:1px solid {FOCUS};}}"
+            f" QLineEdit:disabled,QComboBox:disabled{{background:#151a24;color:{DISABLED_FG};border-color:#252f41;}}"
+            " QComboBox::drop-down{border:none;width:22px;}"
+            f" QComboBox QAbstractItemView{{background:#10182a;color:{TEXT};border:1px solid {BORDER};selection-background-color:{ACCENT};selection-color:#ffffff;outline:0;}}"
+            f" QPlainTextEdit,QTextBrowser{{background:#10182a;color:{TEXT};border:1px solid {BORDER_SOFT};border-radius:{PANEL_RADIUS}px;padding:{PANEL_PADDING}px;selection-background-color:{ACCENT};selection-color:#ffffff;}}"
+            f" QCheckBox{{spacing:8px;color:{TEXT};}}"
+            f" QCheckBox::indicator{{width:16px;height:16px;border:1px solid #3a4560;border-radius:4px;background:#10182a;}}"
+            f" QCheckBox::indicator:hover{{border-color:{FOCUS};}}"
+            f" QCheckBox::indicator:checked{{background:{ACCENT};border-color:{ACCENT_HOVER};image:url(\"{_CHECK_ICON}\");}}"
+            f" QCheckBox::indicator:checked:hover{{background:{ACCENT_HOVER};}}"
+            f" QCheckBox::indicator:disabled{{background:#151a24;border-color:#252f41;}}"
+            f" QCheckBox::indicator:checked:disabled{{background:#263a52;border-color:#263a52;}}"
+            f" QTabWidget::pane{{border:1px solid {BORDER};border-radius:6px;top:-1px;background:transparent;}}"
+            f" QTabBar::tab{{padding:8px 14px;background:#111a2d;color:{MUTED};border:1px solid transparent;border-top-left-radius:6px;border-top-right-radius:6px;margin-right:2px;}}"
+            f" QTabBar::tab:selected{{background:#1d2c46;color:{TEXT_STRONG};border-color:{BORDER};}}"
+            f" QTabBar::tab:hover:!selected{{background:#162238;color:{TEXT};}}"
+            f" QTabBar::tab:focus{{border-color:{FOCUS};}}"
+            f" QSlider::groove:horizontal{{height:4px;background:{BORDER};border-radius:2px;}}"
+            f" QSlider::sub-page:horizontal{{background:{ACCENT};border-radius:2px;}}"
+            f" QSlider::add-page:horizontal{{background:{BORDER};border-radius:2px;}}"
+            f" QSlider::handle:horizontal{{background:{TEXT_BRIGHT};width:12px;margin:-5px 0;border-radius:6px;border:1px solid {ACCENT};}}"
+            f" QSlider::handle:horizontal:hover{{background:#ffffff;border-color:{FOCUS};}}"
+            f" QSlider::handle:horizontal:pressed{{background:{FOCUS};}}"
+            f" QSlider::groove:horizontal:disabled{{background:#1b2230;}}"
+            " QScrollArea{background:transparent;border:none;}"
+            " QAbstractScrollArea::corner{background:transparent;}"
+            " QScrollBar:vertical{background:transparent;width:10px;margin:2px;}"
+            " QScrollBar:horizontal{background:transparent;height:10px;margin:2px;}"
+            " QScrollBar::handle:vertical{background:rgba(140,160,200,0.32);border-radius:4px;min-height:28px;}"
+            " QScrollBar::handle:horizontal{background:rgba(140,160,200,0.32);border-radius:4px;min-width:28px;}"
+            " QScrollBar::handle:vertical:hover,QScrollBar::handle:horizontal:hover{background:rgba(165,190,235,0.55);}"
+            " QScrollBar::handle:vertical:pressed,QScrollBar::handle:horizontal:pressed{background:rgba(94,200,255,0.75);}"
+            " QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0px;width:0px;border:none;background:none;}"
+            " QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal{width:0px;height:0px;border:none;background:none;}"
             " QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical,"
-            "QScrollBar::add-page:horizontal,QScrollBar::sub-page:horizontal{background:transparent}"
+            "QScrollBar::add-page:horizontal,QScrollBar::sub-page:horizontal{background:transparent;}"
         )
         super().__init__(); self._init_layout(); self._timers = {}; self._timer_ids = itertools.count(1)
     def title(self, text): self.setWindowTitle(text)

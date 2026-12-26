@@ -25,7 +25,9 @@ DEFAULT_CONFIG = {
     "camera": {"preset": "Custom"},
     # Sky-chart overlays: lines and names stay off so an upgrade does not change the chart; star_mag_limit is the faintest
     # catalogue star drawn (0 = only the named bright stars, max 8 to match the chart slider/Bortle limits).
-    "sky": {"constellation_lines": False, "constellation_names": False, "star_mag_limit": 5.6},
+    "sky": {"constellation_lines": False, "constellation_names": False, "star_mag_limit": 5.6, "clouds": False},
+    # Appearance: shared atmosphere backdrop (off/subtle/full), procedural clouds/stars and motion controls.
+    "appearance": {"atmosphere": "full", "clouds": True, "stars": True, "motion": True, "reduce_motion": False},
     "scope": {"name": "D76F700", "aperture": 76.0, "focal_length": 700.0, "obstruction_mm": 0.0, "mount": "AZ"},
     "eyepieces": [
         {"name": "20 mm", "fl": 20.0, "afov": 35.0},
@@ -66,7 +68,7 @@ def _finite_float(value, default, low=None, high=None):
 
 def _sanitize_config(cfg):
     # Dict sections: never let a wrong JSON type replace the defaults with a scalar/list.
-    for key in ("units", "perf", "planner", "camera", "sky", "scope"):
+    for key in ("units", "perf", "planner", "camera", "sky", "appearance", "scope"):
         default = DEFAULT_CONFIG[key]
         sec = cfg.get(key)
         if not isinstance(sec, dict):
@@ -106,10 +108,20 @@ def _sanitize_config(cfg):
         camera["preset"] = DEFAULT_CONFIG["camera"]["preset"]
 
     sky = cfg["sky"]
-    for key in ("constellation_lines", "constellation_names"):
+    for key in ("constellation_lines", "constellation_names", "clouds"):
         if not isinstance(sky.get(key), bool):
             sky[key] = DEFAULT_CONFIG["sky"][key]
     sky["star_mag_limit"] = _finite_float(sky.get("star_mag_limit"), DEFAULT_CONFIG["sky"]["star_mag_limit"], 0.0, 8.0)
+
+    appearance = cfg["appearance"]
+    mode = appearance.get("atmosphere")
+    if isinstance(mode, str) and mode.strip().lower() in ("off", "subtle", "full"):
+        appearance["atmosphere"] = mode.strip().lower()
+    else:
+        appearance["atmosphere"] = DEFAULT_CONFIG["appearance"]["atmosphere"]
+    for key in ("clouds", "stars", "motion", "reduce_motion"):
+        if not isinstance(appearance.get(key), bool):
+            appearance[key] = DEFAULT_CONFIG["appearance"][key]
 
     loc = cfg.get("location")
     try:

@@ -9,7 +9,8 @@ from astro.catalog import KIND_NAMES
 from astro.sun_moon import sun_altitude
 from astronomy.optics import fmt_angle
 from astronomy.scoring import score_dew, score_wind, seeing_label, verdict
-from gui.theme import CARD, conv_dtemp, conv_wind, DEEP, fmt_temp, LEVEL_COLORS, score_color, tonight_gradient_colors
+from gui.theme import (CARD, conv_dtemp, conv_wind, DEEP, fmt_temp, INFO, LEVEL_COLORS, MUTED, score_color,
+                       SUB_CARD, SUB_CARD_RADIUS, TEXT, tonight_gradient_colors)
 from mathutil import clamp
 from weather.analysis import fmt_clock
 
@@ -32,29 +33,31 @@ class TonightPage:
 
         top = self.card(body)
         top_inner = qt.Frame(top, fg_color="transparent")
-        top_inner.pack(fill="x", padx=10, pady=8)
+        top_inner.pack(fill="x", padx=12, pady=10)
         top_inner.grid_columnconfigure(2, weight=1)
 
         self.g_dso = qt.Canvas(top_inner, width=188, height=162, bg=CARD, highlightthickness=0)
         self.g_dso.setFixedSize(188, 162)
-        self.g_dso.grid(row=0, column=0, rowspan=2, sticky="", padx=(0, 4))
+        self.g_dso.grid(row=0, column=0, rowspan=2, sticky="", padx=(0, 6))
         self.g_pl = qt.Canvas(top_inner, width=188, height=162, bg=CARD, highlightthickness=0)
         self.g_pl.setFixedSize(188, 162)
-        self.g_pl.grid(row=0, column=1, rowspan=2, sticky="", padx=(0, 12))
+        self.g_pl.grid(row=0, column=1, rowspan=2, sticky="", padx=(0, 14))
 
         right = qt.Frame(top_inner, fg_color="transparent")
         right.grid(row=0, column=2, sticky="nsew")
         right.grid_columnconfigure(0, weight=1)
 
         hdr_row = qt.Frame(right, fg_color="transparent")
-        hdr_row.pack(fill="x", pady=(0, 6))
-        qt.Label(hdr_row, text="Best window: ", font=self.f_small, text_color="#8a93a6").pack(side="left", anchor="s", pady=(0, 3))
+        hdr_row.pack(fill="x", pady=(0, 2))
+        qt.Label(hdr_row, text="Best window: ", font=self.f_small, text_color=MUTED).pack(side="left", anchor="s", pady=(0, 2))
         self.lbl_best = qt.Label(hdr_row, text="-", font=self.f_h2, anchor="w")
         self.lbl_best.pack(side="left")
-        self.lbl_best_sub = qt.Label(hdr_row, text="", font=self.f_small, text_color="#a9b8d6", anchor="w")
-        self.lbl_best_sub.pack(side="left", padx=(10, 0), anchor="s", pady=(0, 2))
-        self.lbl_dark = qt.Label(right, text="", font=self.f_small, text_color="#9fb2d4", justify="left", anchor="w")
-        self.lbl_dark.pack(anchor="w", pady=(0, 6))
+        self.lbl_best_sub = qt.Label(right, text="", font=self.f_small, text_color=INFO, anchor="w",
+                                     justify="left", wraplength=1000)
+        self.lbl_best_sub.pack(fill="x", pady=(0, 2))
+        self.lbl_dark = qt.Label(right, text="", font=self.f_small, text_color=INFO, justify="left", anchor="w",
+                                 wraplength=1000)
+        self.lbl_dark.pack(fill="x", pady=(0, 6))
 
         stats_grid = qt.Frame(right, fg_color="transparent")
         stats_grid.pack(fill="x")
@@ -64,14 +67,14 @@ class TonightPage:
                  ("moon", "Moon"), ("rain", "Rain chance"), ("jet", "Jet stream")]
         for i, (key, title) in enumerate(names):
             stats_grid.grid_columnconfigure(i % 3, weight=1, uniform="st")
-            c = qt.Frame(stats_grid, fg_color="#141822", corner_radius=7)
+            c = qt.Frame(stats_grid, fg_color=SUB_CARD, corner_radius=SUB_CARD_RADIUS)
             c.grid(row=i // 3, column=i % 3, sticky="nsew", padx=3, pady=2)
-            qt.Label(c, text=title, font=self.f_small, text_color="#7e8aa3").pack(anchor="w", padx=8, pady=(3, 0))
+            qt.Label(c, text=title, font=self.f_small, text_color=MUTED).pack(anchor="w", padx=8, pady=(3, 0))
             val_row = qt.Frame(c, fg_color="transparent")
             val_row.pack(fill="x", padx=8, pady=(0, 3))
             v = qt.Label(val_row, text="-", font=self.f_h2, anchor="w")
             v.pack(side="left")
-            s = qt.Label(val_row, text="", font=self.f_small, text_color="#9fb2d4", anchor="w")
+            s = qt.Label(val_row, text="", font=self.f_small, text_color=INFO, anchor="w")
             s.pack(side="left", padx=(6, 0))
             self.stat[key] = (v, s)
 
@@ -83,16 +86,21 @@ class TonightPage:
         c = self.card(body)
         self.adv_open = False
         self.btn_adv = qt.Button(c, text="Advanced: hourly weather data  [show]", anchor="w", height=30, font=self.f_ui,
-                                     fg_color="transparent", hover_color="#232830", command=self.toggle_adv)
-        self.btn_adv.pack(fill="x", padx=8, pady=5)
-        self.box_adv = qt.TextBox(c, height=260, font=self.f_mono, fg_color=DEEP, state="disabled", wrap="none")
+                                 variant="ghost", tooltip="Show or hide the hour-by-hour weather table for tonight",
+                                 command=self.toggle_adv)
+        self.btn_adv.pack(fill="x", padx=8, pady=4)
+        self.box_adv = qt.TextBox(c, height=260, font=self.f_mono, fg_color=DEEP, state="disabled", wrap="none",
+                                  tooltip="Hour-by-hour weather values for tonight's forecast window")
         c = self.card(body, "Sun, Moon and planets tonight")
-        self.box_planets = qt.TextBox(c, height=215, font=self.f_mono, fg_color=DEEP, state="disabled", wrap="none")
+        self.box_planets = qt.TextBox(c, height=215, font=self.f_mono, fg_color=DEEP, state="disabled", wrap="none",
+                                      tooltip="Planet positions and Moon phases for tonight")
         self.box_planets.pack(fill="x", padx=12, pady=(0, 10))
         c = self.card(body, "Top targets for your scope")
-        self.lbl_targets = qt.Label(c, text="", font=self.f_small, text_color="#8a93a6", anchor="w")
-        self.lbl_targets.pack(anchor="w", padx=14)
-        self.box_targets = qt.TextBox(c, height=270, font=self.f_mono, fg_color=DEEP, state="disabled", wrap="none")
+        self.lbl_targets = qt.Label(c, text="", font=self.f_small, text_color=MUTED, anchor="w",
+                                    justify="left", wraplength=1000)
+        self.lbl_targets.pack(fill="x", padx=14)
+        self.box_targets = qt.TextBox(c, height=270, font=self.f_mono, fg_color=DEEP, state="disabled", wrap="none",
+                                      tooltip="Targets ranked for your telescope tonight")
         self.box_targets.pack(fill="x", padx=12, pady=(2, 10))
         self.draw_gauge(self.g_dso, None, "Deep-sky score")
         self.draw_gauge(self.g_pl, None, "Planetary score")
@@ -148,15 +156,15 @@ class TonightPage:
 
         c.create_text(
             cx, cy + 32 * k, text=word,
-            fill="#d0d4dc", font=font(12, True)
+            fill=TEXT, font=font(12, True)
         )
         c.create_text(
             cx, cy + 52 * k, text=face,
-            fill="#a9b8d6", font=font(11)
+            fill=INFO, font=font(11)
         )
         c.create_text(
             cx, h - 10, text=title,
-            fill="#8a93a6", font=("Segoe UI", 10)
+            fill=MUTED, font=("Segoe UI", 10)
         )
 
 
@@ -255,7 +263,7 @@ class TonightPage:
     def toggle_adv(self):
         self.adv_open = not self.adv_open
         if self.adv_open:
-            self.box_adv.pack(fill="x", padx=14, pady=(0, 14))
+            self.box_adv.pack(fill="x", padx=12, pady=(0, 10))
         else:
             self.box_adv.pack_forget()
         self.btn_adv.configure(text="Advanced: hourly weather data  [hide]" if self.adv_open else "Advanced: hourly weather data  [show]")

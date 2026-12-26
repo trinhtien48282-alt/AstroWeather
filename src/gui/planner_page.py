@@ -10,7 +10,7 @@ from gui import qt
 from astro.catalog import KIND_NAMES
 from astro.numpy_engine import HAVE_NUMPY
 from config import log_error, save_config
-from gui.theme import ALT_COLORS, ALT_H, ALT_W, CARD, DEEP, score_color
+from gui.theme import ALT_COLORS, ALT_H, ALT_W, CARD, CARD_RADIUS, DEEP, INFO, MUTED, NAV_ACTIVE, TEXT_BRIGHT, score_color
 from planner.planner import PLAN_KINDS, run_planner
 from weather.analysis import fmt_clock
 
@@ -21,63 +21,75 @@ class PlannerPage:
     def build_planner(self, page):
         page.grid_columnconfigure(0, weight=1)
         page.grid_rowconfigure(1, weight=1)
-        ctrl = qt.Frame(page, fg_color=CARD, corner_radius=12)
-        ctrl.grid(row=0, column=0, sticky="ew", padx=24, pady=(0, 8))
+        ctrl = qt.Frame(page, fg_color=CARD, corner_radius=CARD_RADIUS)
+        ctrl.grid(row=0, column=0, sticky="ew", padx=18, pady=(0, 8))
         r1 = qt.Frame(ctrl, fg_color="transparent")
         r1.pack(fill="x", padx=12, pady=(10, 2))
         qt.Label(r1, text="From", font=self.f_ui).pack(side="left")
-        self.plan_from = qt.Entry(r1, width=140, font=self.f_ui)
+        self.plan_from = qt.Entry(r1, width=140, font=self.f_ui,
+                                  tooltip="Start of the planning window (local time, YYYY-MM-DD HH:MM)")
         self.plan_from.pack(side="left", padx=(6, 12))
         qt.Label(r1, text="To", font=self.f_ui).pack(side="left")
-        self.plan_to = qt.Entry(r1, width=140, font=self.f_ui)
+        self.plan_to = qt.Entry(r1, width=140, font=self.f_ui,
+                                tooltip="End of the planning window (local time, YYYY-MM-DD HH:MM)")
         self.plan_to.pack(side="left", padx=(6, 12))
-        for text, key in (("Tonight", "tonight"), ("Tomorrow night", "tomorrow"), ("Next 3 nights", "3nights"), ("Whole forecast", "all")):
-            qt.Button(r1, text=text, width=100, height=28, font=self.f_small, fg_color="#2b2b2b", hover_color="#3a3a3a",
+        for text, key, tip in (("Tonight", "tonight", "Fill From/To with tonight's dark window"),
+                               ("Tomorrow night", "tomorrow", "Fill From/To with tomorrow night's dark window"),
+                               ("Next 3 nights", "3nights", "Plan over tonight and the next two nights"),
+                               ("Whole forecast", "all", "Plan over the entire downloaded forecast")):
+            qt.Button(r1, text=text, width=100, height=30, font=self.f_small, variant="secondary", tooltip=tip,
                           command=lambda k=key: self.plan_preset(k)).pack(side="left", padx=3)
         r2 = qt.Frame(ctrl, fg_color="transparent")
-        r2.pack(fill="x", padx=12, pady=(2, 10))
+        r2.pack(fill="x", padx=12, pady=(2, 4))
         qt.Label(r2, text="Min altitude (deg)", font=self.f_ui).pack(side="left")
-        self.plan_minalt = qt.Entry(r2, width=55, font=self.f_ui)
+        self.plan_minalt = qt.Entry(r2, width=55, font=self.f_ui,
+                                    tooltip="Hide targets that never rise above this altitude")
         self.plan_minalt.insert(0, str(self.cfg.get("planner", {}).get("min_alt", 30)))
         self.plan_minalt.pack(side="left", padx=(6, 14))
         qt.Label(r2, text="Show", font=self.f_ui).pack(side="left")
-        self.plan_kind = qt.ComboBox(r2, values=list(PLAN_KINDS), width=150)
+        self.plan_kind = qt.ComboBox(r2, values=list(PLAN_KINDS), width=150, tooltip="Filter targets by kind")
         self.plan_kind.set(self.cfg.get("planner", {}).get("kind", "All targets"))
         self.plan_kind.pack(side="left", padx=(6, 14))
-        self.btn_plan = qt.Button(r2, text="Plan", width=90, font=self.f_ui, command=self.run_plan)
+        self.btn_plan = qt.Button(r2, text="Plan", width=90, height=30, variant="primary", font=self.f_ui,
+                                  tooltip="Rank targets for the chosen time range and minimum altitude", command=self.run_plan)
         self.btn_plan.pack(side="left")
-        self.plan_status = qt.Label(r2, text="Local time, format YYYY-MM-DD HH:MM", font=self.f_small, text_color="#8a93a6")
-        self.plan_status.pack(side="left", padx=14)
+        self.plan_status = qt.Label(ctrl, text="Local time, format YYYY-MM-DD HH:MM", font=self.f_small, text_color=MUTED,
+                                    anchor="w", justify="left", wraplength=1000)
+        self.plan_status.pack(fill="x", padx=12, pady=(0, 8))
 
         body = qt.Frame(page, fg_color="transparent")
-        body.grid(row=1, column=0, sticky="nsew", padx=18, pady=(0, 12))
+        body.grid(row=1, column=0, sticky="nsew", padx=14, pady=(0, 12))
         body.grid_columnconfigure(1, weight=1)
         body.grid_rowconfigure(0, weight=1)
-        left = qt.Frame(body, fg_color=CARD, corner_radius=12)
-        left.grid(row=0, column=0, sticky="nsew", padx=6)
+        left = qt.Frame(body, fg_color=CARD, corner_radius=CARD_RADIUS)
+        left.grid(row=0, column=0, sticky="nsew", padx=4)
         left.grid_rowconfigure(1, weight=1)
         qt.Label(left, text=f"{' #':<4}{'Target':<21}{'Score':>5}{'Peak':>5}  Best", font=self.f_mono_s, anchor="w",
-                     text_color="#8a93a6").grid(row=0, column=0, sticky="w", padx=12, pady=(8, 0))
+                     justify="left", text_color=MUTED, wraplength=1000).grid(row=0, column=0, sticky="ew", padx=12, pady=(8, 0))
         self.plan_list = qt.ScrollableFrame(left, fg_color=DEEP, width=380)
         self.plan_list.grid(row=1, column=0, sticky="nsew", padx=8, pady=8)
         right = qt.Frame(body, fg_color="transparent")
-        right.grid(row=0, column=1, sticky="nsew", padx=6)
+        right.grid(row=0, column=1, sticky="nsew", padx=4)
         right.grid_columnconfigure(0, weight=1)
-        right.grid_rowconfigure(0, weight=1)
-        right.grid_rowconfigure(2, weight=2)  # the graph takes the larger share of spare height
-        self.box_plan = qt.TextBox(right, height=250, font=self.f_mono_s, fg_color=DEEP, state="disabled", wrap="word")
-        self.box_plan.grid(row=0, column=0, sticky="nsew", pady=(0, 6))
+        right.grid_rowconfigure(3, weight=1)  # only the altitude graph absorbs spare height
+        self.box_plan = qt.TextBox(right, height=250, font=self.f_mono_s, fg_color=DEEP, state="disabled", wrap="word",
+                                   tooltip="Details for the selected target and its score breakdown")
+        self.box_plan.grid(row=0, column=0, sticky="ew", pady=(0, 6))
         tools = qt.Frame(right, fg_color="transparent")
         tools.grid(row=1, column=0, sticky="ew")
-        qt.Label(tools, text="Altitude graph:", font=self.f_small, text_color="#8a93a6").pack(side="left")
-        for text, key in (("Top 5", "top"), ("Planets", "planets"), ("Clear", "clear")):
-            qt.Button(tools, text=text, width=70, height=26, font=self.f_small, fg_color="#2b2b2b", hover_color="#3a3a3a",
+        qt.Label(tools, text="Altitude graph:", font=self.f_small, text_color=TEXT_BRIGHT).pack(side="left")
+        for text, key, tip in (("Top 5", "top", "Plot the five highest-ranked targets"),
+                               ("Planets", "planets", "Plot all planets and the Moon"),
+                               ("Clear", "clear", "Remove every target from the graph")):
+            qt.Button(tools, text=text, width=70, height=28, font=self.f_small, variant="secondary", tooltip=tip,
                           command=lambda k=key: self.plot_preset(k)).pack(side="left", padx=4)
-        qt.Button(tools, text="Fit", width=44, height=26, font=self.f_small, fg_color="#2b2b2b", hover_color="#3a3a3a",
-                      command=self.alt_fit).pack(side="left", padx=4)
-        qt.Label(tools, text="click a target to add/remove it; wheel zooms, drag pans", font=self.f_small, text_color="#6b7390").pack(side="left", padx=8)
-        self.alt_canvas = qt.Canvas(right, width=ALT_W, height=ALT_H, bg="#0b1020", highlightthickness=0)
-        self.alt_canvas.grid(row=2, column=0, sticky="nsew", pady=(4, 0))
+        qt.Button(tools, text="Fit", width=44, height=28, font=self.f_small, variant="secondary",
+                      tooltip="Reset the graph zoom to the full plan range", command=self.alt_fit).pack(side="left", padx=4)
+        qt.Label(right, text="click a target to add/remove it; wheel zooms, drag pans", font=self.f_small,
+                     text_color=INFO, anchor="w", wraplength=1000).grid(row=2, column=0, sticky="ew", pady=(4, 0))
+        self.alt_canvas = qt.Canvas(right, width=ALT_W, height=ALT_H, bg=DEEP, highlightthickness=0,
+                                    tooltip="Altitude over time for the plotted targets; double-click to fit")
+        self.alt_canvas.grid(row=3, column=0, sticky="nsew", pady=(4, 0))
         self.alt_canvas.bind("<Motion>", self.on_alt_motion)
         self.alt_canvas.bind("<Configure>", self.on_alt_resize)
         self.alt_canvas.bind("<MouseWheel>", self.on_alt_wheel)
@@ -171,12 +183,14 @@ class PlannerPage:
             mark = "●" if r["ti"] in self.plot_set else " "
             label = f"{r['id']} {r['name']}".strip()[:20]
             text = f"{mark}{k + 1:>2} {label:<20}{r['score']:>5.0f}{r['peak_alt']:>4.0f}d {fmt_clock(r['best_ts'], off)}"
-            qt.Button(self.plan_list, text=text, anchor="w", height=26, font=self.f_mono_s,
-                          fg_color="#26324a" if k == self.plan_sel else "transparent", hover_color="#232a36",
-                          text_color=score_color(r["score"]), command=lambda i=k: self.select_plan(i)).pack(fill="x", pady=1)
+            qt.Button(self.plan_list, text=text, anchor="w", height=26, font=self.f_mono_s, variant="ghost",
+                          fg_color=NAV_ACTIVE if k == self.plan_sel else None,
+                          text_color=score_color(r["score"]),
+                          tooltip=f"Show details for {r['name']} and toggle it on the altitude graph",
+                          command=lambda i=k: self.select_plan(i)).pack(fill="x", pady=1)
         if not self.plan["rows"]:
             qt.Label(self.plan_list, text="Nothing reaches the minimum altitude in a dark enough sky.\nTry a lower altitude or a longer range.",
-                         font=self.f_small, text_color="#8a93a6").pack(pady=20)
+                         font=self.f_small, text_color=MUTED, justify="center", wraplength=320).pack(pady=20)
 
     def select_plan(self, i):
         ti = self.plan["rows"][i]["ti"]

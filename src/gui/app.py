@@ -15,14 +15,16 @@ from astro.numpy_engine import apply_perf
 from astro.sun_moon import sun_altitude
 from config import CACHE_PATH, CONFIG_DIR, load_config, log_error
 from gui.altitude_graph import AltitudeGraph
+from gui.atmosphere import AtmosphereBackdrop
 from gui.calculators_page import CalculatorsPage
 from gui.forecast_page import ForecastPage
 from gui.planner_page import PlannerPage
 from gui.settings_page import SettingsPage
 from gui.sky_page import SkyPage
-from gui.theme import CARD, tonight_gradient_colors
+from gui.theme import (CARD, CARD_RADIUS, INFO, MUTED, NAV_ACTIVE, SIDEBAR, TEXT_BRIGHT, TEXT_STRONG,
+                       tonight_gradient_colors)
 from gui.tonight_page import TonightPage
-from weather.analysis import analyze
+from weather.analysis import analyze, fmt_clock
 from weather.api import fetch_weather
 from weather.geocoding import geocode
 
@@ -59,6 +61,11 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
         self.f_mono = qt.Font(family="Consolas", size=12)
         self.f_mono_s = qt.Font(family="Consolas", size=11)
         self.f_big = qt.Font(family="Segoe UI", size=24, weight="bold")
+        # One shared, cached backdrop behind the sidebar and all transparent page stacks.
+        self.backdrop = AtmosphereBackdrop(self)
+        self.backdrop.set_sidebar_width(190)
+        self.backdrop.setGeometry(self.rect())
+        self.backdrop.show()
         self.build_ui()
         self.update_location_label()
         self.update_calcs()
@@ -68,20 +75,30 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
         self.update_sky_gradient()
         self.after(60000, self.tick)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        bd = getattr(self, "backdrop", None)
+        if bd is not None:
+            bd.setGeometry(self.rect())
+            bd.lower()
+
     def build_ui(self):
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(0, weight=1)
-        side = qt.Frame(self, width=190, corner_radius=0, fg_color="#101216")
+        side = qt.Frame(self, width=190, corner_radius=0, fg_color=SIDEBAR)
+        # Translucent scrim: the atmosphere continues behind the navigation while text stays readable.
+        side.setObjectName("aw_sidebar")
+        side.setStyleSheet("QFrame#aw_sidebar{background:rgba(12,15,22,0.78);}")
         side.grid(row=0, column=0, sticky="nsew")
         side.grid_propagate(False)
         qt.Label(side, text="AstroWeather", font=self.f_title).pack(anchor="w", padx=20, pady=(24, 0))
-        qt.Label(side, text="observing planner", font=self.f_small, text_color="#777").pack(anchor="w", padx=21, pady=(0, 20))
+        qt.Label(side, text="observing planner", font=self.f_small, text_color=MUTED).pack(anchor="w", padx=21, pady=(0, 20))
         self.nav = {}
-        for key, label in (("tonight", "Tonight"), ("forecast", "Forecast"), ("planner", "Planner"), ("sky", "Sky chart"),
-                           ("scope", "Telescope"), ("settings", "Settings")):
-            b = qt.Button(side, text=label, anchor="w", height=38, corner_radius=8, fg_color="transparent",
-                              hover_color="#232830", text_color="#d0d4dc", font=self.f_ui,
-                              command=lambda k=key: self.show_page(k))
+        for key, label, glyph in (("tonight", "Tonight", "◐"), ("forecast", "Forecast", "▦"),
+                                  ("planner", "Planner", "◇"), ("sky", "Sky chart", "✦"),
+                                  ("scope", "Telescope", "◎"), ("settings", "Settings", "⚙")):
+            b = qt.Button(side, text=f"{glyph}  {label}", anchor="w", height=38, variant="ghost", font=self.f_ui,
+                          tooltip=f"Open the {label} page", command=lambda k=key: self.show_page(k))
             b.pack(fill="x", padx=12, pady=3)
             self.nav[key] = b
 
@@ -94,13 +111,18 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
         self.content_area = content
         self._sky_grad = None
         bar = qt.Frame(content, fg_color="transparent")
-        bar.grid(row=0, column=0, sticky="ew", padx=24, pady=(12, 4))
-        self.lbl_loc = qt.Label(bar, text="", font=self.f_h2, text_color="#f0f4ff")
+        bar.grid(row=0, column=0, sticky="ew", padx=18, pady=(12, 4))
+        self.lbl_loc = qt.Label(bar, text="", font=self.f_h2, text_color=TEXT_STRONG)
         self.lbl_loc.pack(side="left")
-        self.btn_refresh = qt.Button(bar, text="Refresh", width=90, font=self.f_ui, command=self.refresh)
+        self.btn_refresh = qt.Button(bar, text="Refresh", width=90, height=30, variant="primary", font=self.f_ui,
+                                     tooltip="Fetch fresh weather and air-quality data for this location",
+                                     command=self.refresh)
         self.btn_refresh.pack(side="right")
-        self.lbl_status = qt.Label(bar, text="", font=self.f_small, text_color="#d6e0f5")
+        self.lbl_status = qt.Label(bar, text="", font=self.f_small, text_color=TEXT_BRIGHT)
         self.lbl_status.pack(side="right", padx=12)
+        self.lbl_context = qt.Label(bar, text="", font=self.f_small, text_color=INFO, anchor="w",
+                                    tooltip="Tonight's dark window, cloud cover, best block and Moon")
+        self.lbl_context.pack(side="left", padx=(18, 0))
 
         host = qt.PageStack(content)
         host.setStyleSheet("QStackedWidget{background:transparent;}")
@@ -114,22 +136,91 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
             self.pages[key], self.builders[key] = page, builder
         self.update_sky_gradient()
         self.show_page("tonight")
+        self.backdrop.lower()
+
+    def update_top_status(self):
+        """Contextual top-bar summary driven by the current analysis."""
+        lbl = getattr(self, "lbl_context", None)
+        if lbl is None:
+            return
+        a = self.analysis
+        if not a:
+            lbl.configure(text="waiting for forecast")
+            return
+        tn = a.get("tonight") or {}
+        win = tn.get("win") or {}
+        off = a.get("offset", 0)
+        if tn.get("dark"):
+            parts = []
+            if win.get("dusk") and win.get("dawn"):
+                parts.append(f"dark {fmt_clock(win['dusk'], off)}–{fmt_clock(win['dawn'], off)}")
+            if tn.get("best"):
+                b = tn["best"]
+                parts.append(f"best {fmt_clock(b[1], off)}–{fmt_clock(b[2], off)}")
+            if tn.get("cloud") is not None:
+                parts.append(f"cloud {tn['cloud']:.0f}%")
+            m = (a.get("moon") or {}).get("mid") or {}
+            if m.get("illum") is not None:
+                parts.append(f"Moon {m['illum'] * 100:.0f}%")
+            lbl.configure(text="  ·  ".join(parts) if parts else "dark hours available")
+        else:
+            lbl.configure(text="no astronomical darkness tonight")
+
+    def apply_appearance(self):
+        """Repaint the atmosphere after an Appearance setting change."""
+        if hasattr(self, "backdrop"):
+            self.backdrop.setGeometry(self.rect())
+            self.backdrop._rebuild_if_needed(force=True)
+        self.update_sky_gradient()
+        if hasattr(self, "backdrop"):
+            self.backdrop.lower()
+        if "sky" in getattr(self, "built", ()) and hasattr(self, "sky_kick"):
+            self.sky_kick()
+        if "tonight" in getattr(self, "built", ()) and hasattr(self, "draw_timeline"):
+            self.draw_timeline()
 
     def update_sky_gradient(self, ts=None):
-        """Apply the time-of-day sky gradient across the main content area (every tab)."""
+        """Apply the time-of-day sky gradient/backdrop across the window (every tab)."""
+        cur = getattr(self, "current", None)
+        if ts is None:
+            if cur == "forecast" and self.analysis and getattr(self, "sel_col", None) is not None:
+                try:
+                    ts = self.analysis["hours"][self.sel_col]["ts"]
+                except (KeyError, IndexError, TypeError):
+                    ts = None
+            elif cur == "sky" and hasattr(self, "sky_ts"):
+                ts = self.sky_ts
+        ts = time.time() if ts is None else float(ts)
         loc = self.cfg["location"]
-        alt = sun_altitude(time.time() if ts is None else ts, float(loc["lat"]), float(loc["lon"]))
+        try:
+            lat, lon = float(loc["lat"]), float(loc["lon"])
+        except (KeyError, TypeError, ValueError):
+            lat, lon = 0.0, 0.0
+        alt = sun_altitude(ts, lat, lon)
         pair = tonight_gradient_colors(alt)
         # Always keep _tonight_grad in sync and apply the stylesheet to widgets built lazily:
         # build_tonight() resets _tonight_grad, and a cached pair must still repaint that page.
         self._sky_grad = pair
         self._tonight_grad = pair
-        top_hex, bot_hex = pair
-        css = f"background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 {top_hex},stop:1 {bot_hex});"
+        # The shared backdrop owns the real gradient and layers; page frames stay transparent so it shows through.
         if hasattr(self, "content_area"):
-            self.content_area.setStyleSheet(f"QFrame#aw_content_area{{{css}}}")
+            self.content_area.setStyleSheet("QFrame#aw_content_area{background:transparent;}")
         if hasattr(self, "tonight_page"):
-            self.tonight_page.setStyleSheet(f"QFrame#aw_tonight_page{{{css}}}")
+            self.tonight_page.setStyleSheet("QFrame#aw_tonight_page{background:transparent;}")
+        bd = getattr(self, "backdrop", None)
+        if bd is not None:
+            bd.setGeometry(self.rect())
+            bd.update_state(getattr(self, "analysis", None), self.cfg, ts, cur or "tonight")
+            bd.lower()
+            bd.show()
+            bd.raise_()  # above the window's own fill, below the opaque sidebar/content children
+            side = getattr(self, "nav", {}).get("tonight")
+            if side is not None and side.parentWidget() is not None:
+                side.parentWidget().raise_()
+            content = getattr(self, "content_area", None)
+            if content is not None:
+                content.raise_()
+        self.update_top_status()
 
     def show_page(self, key):
         if key not in self.built:  # building a page costs hundreds of ms, so only pay it when it is opened
@@ -140,7 +231,7 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
         self.current = key
         self.page_stack.setCurrentWidget(self.pages[key])
         for k, b in self.nav.items():
-            b.configure(fg_color="#232a36" if k == key else "transparent")
+            b.configure(fg_color=NAV_ACTIVE if k == key else "transparent")
         if key == "sky":
             self.dirty.add("sky")
         self.update_sky_gradient()
@@ -163,7 +254,7 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
         self.lbl_loc.configure(text=f"{loc['name']}   ({loc['lat']:.3f}, {loc['lon']:.3f})")
 
     def card(self, parent, title=None, pady=4):
-        f = qt.Frame(parent, fg_color=CARD, corner_radius=10)
+        f = qt.Frame(parent, fg_color=CARD, corner_radius=CARD_RADIUS)
         f.pack(fill="x", padx=4, pady=pady)
         if title:
             qt.Label(f, text=title, font=self.f_h2).pack(anchor="w", padx=14, pady=(8, 3))
@@ -251,6 +342,9 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
                         self.show_geo_results(ev[2])
                 elif kind == "geo_error":
                     if ev[1] == self.geo_req:
+                        btn = getattr(self, "btn_search", None)
+                        if btn is not None:
+                            btn.configure(state="normal")
                         self.geo_status.configure(text="search failed: " + ev[2][:80])
                 elif kind == "plan":
                     if ev[1] == self.plan_req:
