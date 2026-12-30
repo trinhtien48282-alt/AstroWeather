@@ -1,4 +1,3 @@
-#THIS IS THE MAIN CODE CLAUDE!
 """
 ASTROWEATHER - observing forecast + telescope toolkit
 
@@ -20,21 +19,17 @@ sky positions are computed locally (no internet needed for those).
 Honest note: no free service gives a true "seeing" forecast, so Seeing and
 Transparency here are scientifically-motivated proxies (jet-stream wind, ground wind,
 thermal change, CAPE / aerosols, humidity, visibility). See Settings > How scores work.
+
+This file is only a launcher for a source checkout; the startup logic lives in src/astroweather/app.py.
 """
-import traceback
+import os
+import sys
 
-from config import log_error
-from gui.app import AstroApp
+_SRC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "src")
+if os.path.isdir(_SRC_DIR) and _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)  # the checkout wins over any older installed copy
 
-
-def main():
-    app = AstroApp()
-    app.mainloop()
-
+from astroweather.app import main
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception:
-        log_error(traceback.format_exc())
-        raise
+    sys.exit(main())

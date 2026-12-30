@@ -1,0 +1,48 @@
+[project]
+name = "astroweather"
+version = "1.1.0"
+description = "Desktop astronomy and observing planner with weather forecasts and telescope tools"
+readme = "README.md"
+authors = [
+    { name = "trinhtien48282-alt", email = "trinhtien48282@gmail.com" }
+]
+requires-python = ">=3.12"
+# Canonical dependency list. requirements.txt mirrors the core list by hand: keep them in sync.
+# Core = needed for the app to start and run every page (the Planner needs NumPy, so NumPy is core).
+dependencies = [
+    "pyside6>=6.12.1",
+    "numpy>=2.5.5",
+]
+
+[project.optional-dependencies]
+# Optional: used only when the Settings switch is on. The code falls back to the built-in engine without it.
+astropy = [
+    "astropy>=8.0.3",
+]
+# Optional: tray.py (not wired into the app yet). Declared so the module's own imports are satisfiable.
+tray = [
+    "pillow>=13.0.0",
+    "pystray",
+]
+
+[project.scripts]
+astroweather = "astroweather:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+# Only the real test suite; scripts/ holds standalone maintenance scripts.
+testpaths = ["tests"]
+
+[tool.uv.build-backend]
+module-name = [
+    "astro", "astronomy", "astroweather", "config", "gui",
+    "mathutil", "planner", "weather", "wiki",
+]
+wheel-exclude = [
+    "archive", "optimized", "*.topojson",
+    "stars.*.json", "stars.14.awst", "dsos.*.json", "starnames.*.json",
+    "milkyway.json", "mw.json", "timezones.json",
+]
