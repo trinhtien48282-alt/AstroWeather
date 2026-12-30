@@ -265,6 +265,25 @@ class TestTonightPage:
         assert "Astronomical dark" in h.lbl_dark.cget("text")
         page.close()
 
+    def test_status_hero_and_night_timeline_follow_forecast(self, qapp, analysis):
+        h = _Harness(analysis)
+        page = qt.Frame()
+        h.build_tonight(page)
+        assert h.timeline_canvas.items == [] or h.lbl_status_hero.cget("text") == ""
+        h.fill_tonight()
+        status = h.lbl_status_hero.cget("text")
+        assert "Dark window" in status or "No astronomical darkness" in status
+        assert h.timeline_canvas.items
+        # Timeline is painted from the forecast hours (bands, curves and labels), not decoration.
+        texts = [i["opts"].get("text", "") for i in h.timeline_canvas.items if i["kind"] == "text"]
+        assert texts and any(":" in t for t in texts)
+        rects = [i for i in h.timeline_canvas.items if i["kind"] == "rect"]
+        lines = [i for i in h.timeline_canvas.items if i["kind"] == "line"]
+        assert rects and lines
+        h.clear_tonight()
+        assert h.lbl_status_hero.cget("text") == ""
+        page.close()
+
     def test_draw_gauge_none_and_bounded_score(self, qapp):
         h = _Harness(None)
         c = qt.Canvas(h, width=188, height=162)
@@ -352,6 +371,39 @@ class TestForecastPage:
         assert "visibility -" in text and "aerosol depth -" in text and "PM2.5 -" in text
         assert "jet stream n/a" in text and "CAPE -" in text
         assert "from " not in text and "dew point -" in text and "pressure -" in text
+        page.close()
+
+
+    def test_selected_hour_sky_preview_tracks_column(self, qapp, analysis):
+        h, page = self._build(analysis)
+        h.draw_heatmap()
+        assert h.sky_preview.items
+        assert h._preview_idx is not None
+        first_texts = [i["opts"].get("text", "") for i in h.sky_preview.items if i["kind"] == "text"]
+        assert any("Cloud layers" in t for t in first_texts)
+        assert any("Total" == t for t in first_texts)
+        # Selecting a column repaints the preview for exactly that hour.
+        h.select_col(4)
+        assert h._preview_idx == 4
+        assert h.sel_col == 4
+        texts = [i["opts"].get("text", "") for i in h.sky_preview.items if i["kind"] == "text"]
+        assert any("Total" == t for t in texts)
+        assert len(h.sky_preview.items) > 10
+        # Hover highlights without changing the selected preview.
+        h.on_heat_motion(SimpleNamespace(x=CW * 3 + 2))
+        assert h.hover_col == 3 and h._preview_idx == 4
+        assert any(i.get("tag") == "hover" for i in h.hm_data.items)
+        h.on_heat_leave(SimpleNamespace())
+        assert h.hover_col is None
+        # Day separators and header legend exist in the heat-map canvas.
+        dc_texts = [i["opts"].get("text", "") for i in h.hm_data.items if i["kind"] == "text"]
+        lc_texts = [i["opts"].get("text", "") for i in h.hm_labels.items if i["kind"] == "text"]
+        assert any("Score" in t for t in lc_texts)
+        assert any("Oct" in t or ":" in t for t in dc_texts)
+        # Selecting a column after the analysis is cleared is safe.
+        h.analysis = None
+        h.draw_heatmap()
+        assert any("Select an hour" in i["opts"].get("text", "") for i in h.sky_preview.items if i["kind"] == "text")
         page.close()
 
 
@@ -621,6 +673,35 @@ class TestPlannerPage:
         # plot_preset without a plan is safe
         h.plan = None
         h.plot_preset("top")
+        page.close()
+
+
+    def test_score_bars_and_altitude_hover_cloud_context(self, qapp, analysis, plan_result):
+        h = _Harness(analysis)
+        page = qt.Frame()
+        h.build_planner(page)
+        h.show_plan(plan_result)
+        assert "Score breakdown" in h.box_plan.get()
+        assert "#" in h.box_plan.get()
+        rows = h.plan_list.winfo_children()
+        assert rows and any("#" in str(r.cget("text")) for r in rows)
+        # Altitude graph cloud strip and hover cloud/best context read the forecast data.
+        h.alt_canvas = qt.Canvas(h, width=600, height=400)
+        h.alt_canvas.resize(600, 400)
+        h.plot_set = [0]
+        h.alt_view = None
+        h.draw_alt_graph()
+        assert h._cloud_at(h.plan["ts"][0]) is not None
+        v0, v1, L, R, W, T, H, B = h.alt_geom
+        h.on_alt_motion(SimpleNamespace(x=L + 10, y=T + 10))
+        cross_text = " ".join(i["opts"].get("text", "") for i in h.alt_canvas.items
+                              if i.get("tag") == "cross" and i["kind"] == "text")
+        assert "cloud" in cross_text and "best" in cross_text
+        assert any("Moon (dashed)" == i["opts"].get("text") for i in h.alt_canvas.items)
+        # Short cloud strip bars are drawn from real cover (colored rects inside the plot bottom).
+        strip = [i for i in h.alt_canvas.items if i["kind"] == "rect"
+                 and isinstance(i["opts"].get("fill"), str) and i["opts"]["fill"].startswith("#")]
+        assert strip
         page.close()
 
 
@@ -1023,6 +1104,55 @@ class TestSkyPage:
         assert h.cfg["sky"]["star_mag_limit"] == pytest.approx(4.3)
         h.sky_set_star_limit(99)
         assert h.cfg["sky"]["star_mag_limit"] == 8.0
+        page.close()
+
+
+    def test_playback_search_jump_and_cloud_layer(self, qapp, analysis, monkeypatch):
+        h, page, fake = self._page(qapp, analysis)
+        h.draw_sky()
+        # Playback advances simulated time and schedules a tick without breaking the slider jobs.
+        h.sky_toggle_play()
+        assert h.sky_playing and h.btn_sky_play.cget("text") == "Pause"
+        assert h._sky_play_job is not None
+        before = h.sky_ts
+        h.sky_ts = before
+        tick = h._sky_play_job
+        fake.jobs.pop(tick)[1]()
+        assert h.sky_ts > before
+        assert h._sky_play_job is not None
+        h.on_sky_speed("4x")
+        assert h.sky_play_speed == pytest.approx(4.0)
+        h.on_sky_speed("bad")
+        assert h.sky_play_speed == pytest.approx(1.0)
+        h.sky_pause()
+        assert not h.sky_playing and h.btn_sky_play.cget("text") == "Play"
+        # Search selects and centres an object visible on the chart.
+        hits = h.sky_hits
+        dso = next((hit for hit in hits if hit[3][0] == "dso"), None)
+        hit = dso or hits[0]
+        query = str(hit[3][1]) if dso else h._hit_label(hit[3], hit[4])
+        monkeypatch.setattr(h, "show_object", lambda key, payload: h.calls.append(("show", key)))
+        h.sky_search.delete(0, "end")
+        h.sky_search.insert(0, query)
+        assert h.sky_search_jump() is True
+        assert h.sky_sel == hit[3]
+        assert ("show", hit[3]) in h.calls
+        assert h.btn_center.isEnabled()
+        # Unknown query reports a message instead of raising.
+        h.sky_search.delete(0, "end")
+        h.sky_search.insert(0, "zzz-not-an-object")
+        assert h.sky_search_jump() is False
+        assert "No chart object" in h.lbl_skyinfo.cget("text")
+        # Cloud layer switch is persisted and overlays the forecast cloud cover.
+        h.cfg["sky"]["clouds"] = True
+        h.var_sky_clouds.set(True)
+        h.sky_ts = analysis["hours"][0]["ts"]
+        h.draw_sky(table=False)
+        assert "clouds" in h.lbl_skyinfo.cget("text")
+        h.cfg["sky"]["clouds"] = False
+        h.sky_ts = analysis["hours"][0]["ts"]
+        h.draw_sky(table=False)
+        assert "clouds" not in h.lbl_skyinfo.cget("text")
         page.close()
 
 

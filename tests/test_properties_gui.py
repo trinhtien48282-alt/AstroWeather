@@ -411,6 +411,34 @@ class TestCalculators:
         root.close()
 
 
+    def test_previews_copy_and_scope_summary(self, qapp):
+        root, page = self._page(qapp)
+        page.after_cancel = lambda _job: None  # textChanged edits reschedule synchronously in this harness
+        # The telescope silhouette was removed; the useful calculation previews remain.
+        assert not hasattr(page, "setup_canvas")
+        for key in ("fov_canvas", "fit_canvas", "cam_canvas"):
+            canvas = getattr(page, key)
+            assert canvas.items, f"{key} was not drawn"
+            assert any(i["kind"] == "text" for i in canvas.items)
+        assert "eyepiece" in page.lbl_setup_summary.cget("text").lower()
+        # Copy buttons put the exact result text on the clipboard.
+        assert page.copy_out("mag") is True
+        assert qapp.clipboard().text() == page.out["mag"].cget("text")
+        assert page.copy_out("combos") is True
+        assert "Combination" in qapp.clipboard().text()
+        # Camera preview reacts to a preset and the afocal eyepiece circle.
+        page.on_cam_preset("iPhone 16 Pro Max - main 12 MP binned")
+        cam_texts = [i["opts"].get("text", "") for i in page.cam_canvas.items if i["kind"] == "text"]
+        assert any("frame" in t for t in cam_texts)
+        assert any("eyepiece field" in t for t in cam_texts)
+        # Invalid entries clear the camera preview gracefully.
+        page.ent["cam_pix"].delete(0, "end")
+        page.ent["cam_pix"].insert(0, "0")
+        page.update_calcs()
+        assert any("Enter valid camera numbers" in i["opts"].get("text", "") for i in page.cam_canvas.items)
+        root.close()
+
+
 class TestStarLimitFlow:
     def test_on_star_limit_rounds_kicks_and_debounces_save(self, qapp, monkeypatch):
         root = qt.Frame(None)

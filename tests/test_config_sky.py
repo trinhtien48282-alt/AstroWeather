@@ -35,14 +35,24 @@ class SkyConfigTests(unittest.TestCase):
     def test_appearance_defaults_and_sanitization(self):
         cfg = self.load_with(None)
         self.assertEqual(cfg["appearance"], {"atmosphere": "full", "clouds": True, "stars": True,
-                                             "motion": True, "reduce_motion": False})
+                                             "motion": True, "reduce_motion": False,
+                                             "transparent_ui": False, "idle_fade": False,
+                                             "idle_fade_seconds": 60, "cursor_light": False})
         cfg = self.load_with({"appearance": {"atmosphere": " Subtle ", "clouds": "yes", "stars": False,
-                                             "motion": 0, "reduce_motion": True}})
+                                             "motion": 0, "reduce_motion": True, "transparent_ui": True,
+                                             "idle_fade": True, "idle_fade_seconds": 90, "cursor_light": 1}})
         self.assertEqual(cfg["appearance"], {"atmosphere": "subtle", "clouds": True, "stars": False,
-                                             "motion": True, "reduce_motion": True})
-        cfg = self.load_with({"appearance": {"atmosphere": "neon", "clouds": False}})
+                                             "motion": True, "reduce_motion": True,
+                                             "transparent_ui": True, "idle_fade": True,
+                                             "idle_fade_seconds": 90, "cursor_light": False})
+        cfg = self.load_with({"appearance": {"atmosphere": "neon", "clouds": False,
+                                             "idle_fade_seconds": 1}})
         self.assertEqual(cfg["appearance"], {"atmosphere": "full", "clouds": False, "stars": True,
-                                             "motion": True, "reduce_motion": False})
+                                             "motion": True, "reduce_motion": False,
+                                             "transparent_ui": False, "idle_fade": False,
+                                             "idle_fade_seconds": 60, "cursor_light": False})
+        cfg = self.load_with({"appearance": {"idle_fade_seconds": "nan"}})
+        self.assertEqual(cfg["appearance"]["idle_fade_seconds"], 60)
         self.assertEqual(self.load_with({"appearance": "oops"})["appearance"]["atmosphere"], "full")
 
     def test_old_config_without_sky_key_gets_defaults_and_keeps_user_values(self):

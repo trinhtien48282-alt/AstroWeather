@@ -10,7 +10,7 @@ from astro.sun_moon import sun_altitude
 from astronomy.optics import fmt_angle
 from astronomy.scoring import score_dew, score_wind, seeing_label, verdict
 from gui.theme import (CARD, conv_dtemp, conv_wind, DEEP, fmt_temp, INFO, LEVEL_COLORS, MUTED, score_color,
-                       SUB_CARD, SUB_CARD_RADIUS, TEXT, tonight_gradient_colors)
+                       SUB_CARD, SUB_CARD_RADIUS, TEXT)
 from mathutil import clamp
 from weather.analysis import fmt_clock
 
@@ -42,6 +42,9 @@ class TonightPage:
         self.g_pl = qt.Canvas(top_inner, width=188, height=162, bg=CARD, highlightthickness=0)
         self.g_pl.setFixedSize(188, 162)
         self.g_pl.grid(row=0, column=1, rowspan=2, sticky="", padx=(0, 14))
+        self.lbl_status_hero = qt.Label(top, text="", font=self.f_small, text_color=INFO, anchor="w",
+                                        justify="left", wraplength=1000, tooltip="Current Nautical/astronomical night status")
+        self.lbl_status_hero.pack(fill="x", padx=14, pady=(0, 2), anchor="w")
 
         right = qt.Frame(top_inner, fg_color="transparent")
         right.grid(row=0, column=2, sticky="nsew")
@@ -54,10 +57,10 @@ class TonightPage:
         self.lbl_best.pack(side="left")
         self.lbl_best_sub = qt.Label(right, text="", font=self.f_small, text_color=INFO, anchor="w",
                                      justify="left", wraplength=1000)
-        self.lbl_best_sub.pack(fill="x", pady=(0, 2))
+        self.lbl_best_sub.pack(fill="x", pady=(0, 2), anchor="w")
         self.lbl_dark = qt.Label(right, text="", font=self.f_small, text_color=INFO, justify="left", anchor="w",
                                  wraplength=1000)
-        self.lbl_dark.pack(fill="x", pady=(0, 6))
+        self.lbl_dark.pack(fill="x", pady=(0, 6), anchor="w")
 
         stats_grid = qt.Frame(right, fg_color="transparent")
         stats_grid.pack(fill="x")
@@ -78,11 +81,18 @@ class TonightPage:
             s.pack(side="left", padx=(6, 0))
             self.stat[key] = (v, s)
 
+        tl_card = self.card(body, "Night timeline")
+        self.timeline_canvas = qt.Canvas(tl_card, width=800, height=104, bg=CARD, highlightthickness=0,
+                                         tooltip="Tonight from sunset to sunrise: darkness, best window, Moon events and now")
+        self.timeline_canvas.setMinimumHeight(104)
+        self.timeline_canvas.pack(fill="x", padx=12, pady=(0, 10))
+        self.timeline_canvas.bind("<Configure>", lambda _e: self.draw_timeline())
+
         c = self.card(body, "What to know tonight")
         self.ins_lbl = qt.Label(c, text="", font=self.f_ui, justify="left", anchor="w", wraplength=1000)
         self.ins_lbl.setTextFormat(qt.Qt.TextFormat.RichText)
         self.ins_lbl.setWordWrap(True)
-        self.ins_lbl.pack(fill="x", padx=14, pady=(0, 8))
+        self.ins_lbl.pack(fill="x", padx=14, pady=(0, 8), anchor="w")
         c = self.card(body)
         self.adv_open = False
         self.btn_adv = qt.Button(c, text="Advanced: hourly weather data  [show]", anchor="w", height=30, font=self.f_ui,
@@ -98,16 +108,101 @@ class TonightPage:
         c = self.card(body, "Top targets for your scope")
         self.lbl_targets = qt.Label(c, text="", font=self.f_small, text_color=MUTED, anchor="w",
                                     justify="left", wraplength=1000)
-        self.lbl_targets.pack(fill="x", padx=14)
+        self.lbl_targets.pack(fill="x", padx=14, anchor="w")
         self.box_targets = qt.TextBox(c, height=270, font=self.f_mono, fg_color=DEEP, state="disabled", wrap="none",
                                       tooltip="Targets ranked for your telescope tonight")
         self.box_targets.pack(fill="x", padx=12, pady=(2, 10))
         self.draw_gauge(self.g_dso, None, "Deep-sky score")
         self.draw_gauge(self.g_pl, None, "Planetary score")
+        self.lbl_status_hero.configure(text="")
         self.update_tonight_gradient()
+        self.draw_timeline()
 
     def update_tonight_gradient(self, ts=None):
         self.update_sky_gradient(ts)
+
+    def draw_timeline(self):
+        """Night timeline strip: sunset -> twilight -> astronomical dark -> best window -> dawn -> sunrise."""
+        c = getattr(self, "timeline_canvas", None)
+        if c is None:
+            return
+        c.delete("all")
+        W, H = c.winfo_width(), c.winfo_height()
+        if W < 200 or H < 60:
+            W, H = 800, 104
+        a = getattr(self, "analysis", None)
+        if not isinstance(a, dict) or not a.get("tonight"):
+            c.create_text(W / 2, H / 2, text="Timeline appears when the forecast loads.",
+                          fill="#6b7390", font=("Segoe UI", 9))
+            return
+        tn = a.get("tonight") or {}
+        win = tn.get("win") or {}
+        off = a.get("offset", 0)
+        t0, t1 = win.get("start"), win.get("end")
+        if t0 is None or t1 is None or t1 <= t0:
+            c.create_text(W / 2, H / 2, text="No night window available for this location.",
+                          fill="#6b7390", font=("Segoe UI", 9))
+            return
+        L, R = 22, 22
+        bar_y0, bar_y1 = 30, 54
+        span = float(t1 - t0)
+
+        def X(t):
+            return L + max(0.0, min(1.0, (float(t) - t0) / span)) * (W - L - R)
+
+        # Background bar + twilight -> night -> twilight segments
+        c.create_rectangle(L, bar_y0, W - R, bar_y1, fill="#121a2c", outline="#26324a")
+        dusk, dawn = win.get("dusk"), win.get("dawn")
+        if dusk and dawn and t0 < dusk < dawn < t1:
+            twilight_stops = [(t0, dusk, ["#7d5a7a", "#4a3f7a", "#2a2c5e", "#1b2146"]),
+                              (dusk, dawn, ["#121a34", "#0d1428", "#0b1224"]),
+                              (dawn, t1, ["#1b2146", "#2a2c5e", "#4a3f7a", "#7d5a7a"])]
+            for s0, s1, cols in twilight_stops:
+                x0, x1 = X(s0), X(s1)
+                for i, col in enumerate(cols):
+                    xa = x0 + (x1 - x0) * i / len(cols)
+                    xb = x0 + (x1 - x0) * (i + 1) / len(cols)
+                    c.create_rectangle(xa, bar_y0 + 1, xb, bar_y1 - 1, fill=col, outline="")
+            for mark in (dusk, dawn):
+                c.create_line(X(mark), bar_y0 - 3, X(mark), bar_y1 + 3, fill="#8fa3c8", width=1)
+        else:
+            c.create_rectangle(L + 1, bar_y0 + 1, W - R - 1, bar_y1 - 1, fill="#10182e", outline="")
+            c.create_text(W / 2, (bar_y0 + bar_y1) / 2, text="no astronomical darkness", fill="#8fa3c8",
+                          font=("Segoe UI", 8))
+        best = tn.get("best")
+        if best and len(best) == 3:
+            _avg, b0, b1 = best
+            bx0, bx1 = max(X(b0), L), min(X(b1), W - R)
+            if bx1 > bx0:
+                c.create_rectangle(bx0, bar_y0 - 3, bx1, bar_y1 + 3, fill="#1f4d3a", outline="#4cc38a", width=2)
+                c.create_text((bx0 + bx1) / 2, bar_y0 - 12, text="best 2 h", fill="#8fe0b4",
+                              font=("Segoe UI", 8, "bold"))
+        now = a.get("now") or time.time()
+        if t0 <= now <= t1:
+            nx = X(now)
+            c.create_line(nx, bar_y0 - 8, nx, bar_y1 + 8, fill="#5ec8ff", width=2)
+            c.create_text(nx, bar_y1 + 16, text="now", fill="#5ec8ff", font=("Segoe UI", 8, "bold"))
+
+        # Labels under the bar
+        left_txt = f"Sunset {fmt_clock(t0, off)}"
+        right_txt = f"Sunrise {fmt_clock(t1, off)}"
+        c.create_text(L, H - 8, text=left_txt, anchor="w", fill="#b9c0cf", font=("Segoe UI", 9))
+        c.create_text(W - R, H - 8, text=right_txt, anchor="e", fill="#b9c0cf", font=("Segoe UI", 9))
+        if dusk and dawn:
+            c.create_text(W / 2, H - 8, text=f"Astronomical dark {fmt_clock(dusk, off)}–{fmt_clock(dawn, off)}",
+                          fill="#a9b8d6", font=("Segoe UI", 9))
+
+        # Moon rise/set markers near the bar
+        evs = ((a.get("moon") or {}).get("events") or [])
+        evs = [(k, t) for k, t in evs if t0 - 1800 <= t <= t1 + 1800]
+        for i, (kind, t) in enumerate(evs[:4]):
+            ex = X(t)
+            ey = bar_y1 + 9 + (i % 2) * 12
+            c.create_oval(ex - 3, bar_y0 - 3, ex + 3, bar_y0 + 3, fill="#ece6c8", outline="")
+            label = f"Moon {'rise' if kind == 'rise' else 'set'} {fmt_clock(t, off)}"
+            anchor = "w" if ex < W * 0.78 else "e"
+            c.create_text(ex + (5 if anchor == "w" else -5), ey, text=label, anchor=anchor,
+                          fill="#d8d2a8", font=("Segoe UI", 8))
 
     def draw_gauge(self, c, score, title):
         c.delete("all")
@@ -178,11 +273,17 @@ class TonightPage:
         for v, s in self.stat.values():
             v.configure(text="-", text_color="#ffffff")
             s.configure(text="")
+        if hasattr(self, "lbl_status_hero"):
+            self.lbl_status_hero.configure(text="")
+        self.draw_timeline()
         self.ins_lbl.setText("")
         self.lbl_targets.configure(text="")
         self.set_text(self.box_planets, "")
         self.set_text(self.box_targets, "")
         self.set_text(self.box_adv, "")
+        live = getattr(self, "update_live_sky", None)
+        if callable(live):
+            live()
 
     def fill_tonight(self):
         self.update_tonight_gradient()
@@ -197,6 +298,21 @@ class TonightPage:
         else:
             self.lbl_best.configure(text="none left")
             self.lbl_best_sub.configure(text="no dark hours remain in the forecast window")
+        # Compact contextual status line in the hero card (driven by the real forecast window).
+        status = getattr(self, "lbl_status_hero", None)
+        if status is not None:
+            if tn.get("best") and tn.get("dark"):
+                avg, b0, b1 = tn["best"]
+                status.configure(
+                    text=f"Dark window {fmt_clock(win['start'], off)}\u2013{fmt_clock(win['end'], off)}  \u00b7  "
+                         f"best block {fmt_clock(b0, off)}\u2013{fmt_clock(b1, off)} ({avg:.0f}/100)  \u00b7  "
+                         f"mean cloud {tn.get('cloud', 0) or 0:.0f}%",
+                    text_color=INFO)
+            elif tn.get("dark"):
+                status.configure(text=f"Dark window {fmt_clock(win['start'], off)}\u2013{fmt_clock(win['end'], off)}  \u00b7  "
+                                      f"mean cloud {tn.get('cloud', 0) or 0:.0f}%", text_color=INFO)
+            else:
+                status.configure(text="No astronomical darkness in tonight's forecast window.", text_color=INFO)
         dusk = fmt_clock(win["dusk"], off) if win.get("dusk") else "-"
         dawn = fmt_clock(win["dawn"], off) if win.get("dawn") else "-"
         self.lbl_dark.configure(text=f"Sunset {fmt_clock(win['start'], off)}  ·  Astronomical dark {dusk}–{dawn}  ·  Sunrise {fmt_clock(win['end'], off)}")
@@ -236,13 +352,14 @@ class TonightPage:
         s.configure(text=m["name"] + short_ev)
 
         rows_html = []
+        icons = {"good": "&#10003;", "info": "&bull;", "warn": "!", "bad": "&#10007;"}
         for level, text in a["insights"]:
-            col = LEVEL_COLORS[level]
+            col = LEVEL_COLORS.get(level, LEVEL_COLORS["info"])
             rows_html.append(
-                f'<tr><td width="16" valign="top" style="color:{col};padding:1px 0;">&bull;</td>'
+                f'<tr><td width="18" valign="top" style="color:{col};padding:1px 0;">{icons.get(level, "&bull;")}</td>'
                 f'<td style="color:{col};padding:1px 0;">{html.escape(text)}</td></tr>'
             )
-        self.ins_lbl.setText(f'<table cellspacing="0" cellpadding="0" style="width:100%;">{"".join(rows_html)}</table>')
+        self.ins_lbl.setText(f'<table align="left" cellspacing="0" cellpadding="0" style="width:100%;">{"".join(rows_html)}</table>')
 
         mn = a["moon"]
         lines = [f"{'Body':<9}{'Mag':>6}{'Size':>10}{'Phase':>8}{'Elong':>8}   {'Best alt':>8}  {'at':<6}  Visible (alt>10, dark)"]
@@ -259,6 +376,7 @@ class TonightPage:
         self.set_text(self.box_planets, "\n".join(lines))
         self.fill_advanced()
         self.fill_targets()
+        self.draw_timeline()
 
     def toggle_adv(self):
         self.adv_open = not self.adv_open

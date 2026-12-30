@@ -9,7 +9,19 @@ from astronomy.camera import camera_numbers, PHONE_PRESETS
 from astronomy.optics import build_combos, drift_seconds, fmt_angle, quality_note, scope_numbers
 from astronomy.scoring import BORTLE_NELM
 from config import save_config
-from gui.theme import CAM_MODES, CARD, CARD_RADIUS, DEEP, MUTED
+from gui.theme import CAM_MODES, CARD, CARD_RADIUS, DEEP, INFO, MUTED, TEXT_BRIGHT, score_color
+from PySide6.QtWidgets import QApplication
+
+
+def _mix_hex(c1, c2, t):
+    """Blend two '#rrggbb' colours (t=0 -> c1, t=1 -> c2)."""
+    t = max(0.0, min(1.0, float(t)))
+    try:
+        a = [int(c1[j:j + 2], 16) for j in (1, 3, 5)]
+        b = [int(c2[j:j + 2], 16) for j in (1, 3, 5)]
+    except (TypeError, ValueError, IndexError):
+        return c1
+    return "#%02x%02x%02x" % tuple(int(round(a[k] + (b[k] - a[k]) * t)) for k in range(3))
 
 
 class CalculatorsPage:
@@ -26,12 +38,29 @@ class CalculatorsPage:
         t = qt.ScrollableFrame(tabs.tab("Your setup"), fg_color="transparent")
         t.pack(fill="both", expand=True)
         c = self.card(t, "Optics")
-        self.out["specs"] = qt.Label(c, text="", font=self.f_mono, justify="left", anchor="w", wraplength=1000)
-        self.out["specs"].pack(fill="x", padx=14, pady=(0, 8))
+        spec_row = qt.Frame(c, fg_color="transparent")
+        spec_row.pack(fill="x", padx=14, pady=(0, 4))
+        self.out["specs"] = qt.Label(spec_row, text="", font=self.f_mono, justify="left", anchor="w", wraplength=1000)
+        self.out["specs"].pack(side="left", fill="x", expand=True)
+        qt.Button(spec_row, text="Copy", width=56, height=26, variant="secondary", font=self.f_small,
+                  tooltip="Copy the telescope specifications to the clipboard",
+                  command=lambda: self.copy_out("specs")).pack(side="right", padx=(8, 0))
         c = self.card(t, "Eyepiece and Barlow combinations")
+        self.fov_canvas = qt.Canvas(c, width=820, height=180, bg=DEEP, highlightthickness=0,
+                                    tooltip="Eyepiece field preview at the selected magnification: circle is the true field, rings show the Moon and your target")
+        self.fov_canvas.pack(fill="x", padx=12, pady=(0, 6))
+        self.fov_canvas.bind("<Configure>", lambda _e: self._draw_fov_preview())
         self.box_combos = qt.TextBox(c, height=220, font=self.f_mono, fg_color=DEEP, state="disabled", wrap="none",
                                      tooltip="Every eyepiece and Barlow combination with magnification, exit pupil and true field")
-        self.box_combos.pack(fill="x", padx=12, pady=(0, 10))
+        self.box_combos.pack(fill="x", padx=12, pady=(0, 6))
+        combo_row = qt.Frame(c, fg_color="transparent")
+        combo_row.pack(fill="x", padx=12, pady=(0, 10))
+        self.lbl_setup_summary = qt.Label(combo_row, text="", font=self.f_small, text_color=MUTED,
+                                          anchor="w", justify="left", wraplength=1000)
+        self.lbl_setup_summary.pack(side="left", fill="x", expand=True)
+        qt.Button(combo_row, text="Copy combinations", width=150, height=26, variant="secondary", font=self.f_small,
+                  tooltip="Copy the eyepiece and Barlow combination table to the clipboard",
+                  command=lambda: self.copy_out("combos")).pack(side="right", padx=(8, 0))
         # ---- calculators (compact 2-column grid)
         t = qt.ScrollableFrame(tabs.tab("Calculators"), fg_color="transparent")
         t.pack(fill="both", expand=True)
@@ -54,6 +83,10 @@ class CalculatorsPage:
 
         c = grid_card(0, 1, "Will it fit? (size vs. field)")
         self.entry_row(c, "fit_size", "Target size (arcmin)", 30, label_w=185)
+        self.fit_canvas = qt.Canvas(c, width=330, height=150, bg=DEEP, highlightthickness=0,
+                                    tooltip="Preview of the target against the eyepiece true field for the current eyepiece")
+        self.fit_canvas.pack(fill="x", padx=12, pady=(2, 2))
+        self.fit_canvas.bind("<Configure>", lambda _e: self._draw_fit_preview())
         self.out_label(c, "fit")
 
         c = grid_card(1, 0, "Angles and arcs")
@@ -114,7 +147,7 @@ class CalculatorsPage:
         om.pack(side="left")
         self.opt["cam_mode"] = om
         self.cam_note = qt.Label(c, text="", font=self.f_small, text_color=MUTED, anchor="w", justify="left", wraplength=1000)
-        self.cam_note.pack(fill="x", padx=14, pady=(2, 4))
+        self.cam_note.pack(fill="x", padx=14, pady=(2, 4), anchor="w")
 
         cgrid = qt.Frame(c, fg_color="transparent")
         cgrid.pack(fill="x", padx=14, pady=(0, 4))
@@ -140,6 +173,10 @@ class CalculatorsPage:
             e.bind("<KeyRelease>", lambda ev: self.schedule_calcs())
             self.ent[key] = e
 
+        self.cam_canvas = qt.Canvas(c, width=760, height=190, bg=DEEP, highlightthickness=0,
+                                    tooltip="Sensor frame preview: the frame shows the camera field of view, the circle the eyepiece field (afocal) and the Moon is drawn to scale")
+        self.cam_canvas.pack(fill="x", padx=12, pady=(4, 2))
+        self.cam_canvas.bind("<Configure>", lambda _e: self._draw_cam_preview())
         self.out_label(c, "cam")
         if self.cfg.get("camera", {}).get("preset", "Custom") != "Custom":
             self.apply_cam_preset(self.cfg["camera"]["preset"])
@@ -157,8 +194,27 @@ class CalculatorsPage:
 
     def out_label(self, parent, key):
         lbl = qt.Label(parent, text="", font=self.f_mono, justify="left", anchor="w", wraplength=1000)
-        lbl.pack(fill="x", padx=14, pady=(4, 8))
+        lbl.pack(fill="x", padx=14, pady=(4, 0), anchor="w")
+        row = qt.Frame(parent, fg_color="transparent")
+        row.pack(fill="x", padx=14, pady=(2, 8))
+        qt.Button(row, text="Copy", width=68, height=24, variant="secondary", font=self.f_small,
+                  tooltip="Copy these results to the clipboard",
+                  command=lambda k=key: self.copy_out(k)).pack(side="right")
         self.out[key] = lbl
+
+    def copy_out(self, key):
+        """Copy one result block (or the combination table) to the system clipboard."""
+        if key == "combos":
+            box = getattr(self, "box_combos", None)
+            text = box.get("1.0", "end").strip() if box is not None else ""
+        else:
+            lbl = self.out.get(key)
+            text = lbl.cget("text") if lbl is not None else ""
+        try:
+            QApplication.clipboard().setText(text or "")
+        except Exception:
+            return False
+        return True
 
     def num(self, key, default=None):
         try:
@@ -231,6 +287,9 @@ class CalculatorsPage:
         # magnification card
         efl, afov, bl = self.num("ep_fl"), self.num("ep_afov"), self.num("ep_barlow", 1.0)
         tfov_deg = None
+        mag = pupil = None
+        self._sn = sn
+        self._combos = combos
         if efl and efl > 0 and afov and afov > 0 and bl and bl > 0:
             mag = fl * bl / efl
             pupil = ap / mag
@@ -245,6 +304,7 @@ class CalculatorsPage:
             self.out["mag"].configure(text="Enter positive numbers.")
 
         size = self.num("fit_size")
+        self._fit_size = size if size and size > 0 else None
         if size and size > 0:
             lines = []
             for cb in combos:
@@ -304,9 +364,16 @@ class CalculatorsPage:
         ok = pix and w and h and cb and fwhm and pix > 0 and cb > 0 and w > 0 and h > 0
         if ok and afocal:
             ok = bool(lens and epf and lens > 0 and epf > 0)
+        self._cam_ok = bool(ok)
+        self._cam_px = (w, h) if ok else None
+        self._cam_tfov = tfov_deg
         if ok:
             efl = fl * cb * lens / epf if afocal else fl * cb  # afocal: telescope x (phone lens / eyepiece)
             cn = camera_numbers(efl, ap, pix, w, h, fwhm, cdec)
+            self._cam = cn
+            self._cam_afocal = afocal
+            self._cam_epf = epf if afocal else None
+            self._cam_efl = efl
             samp = "oversampled (a shorter focal length or 2x2 binning would lose nothing)" if cn["sampling"] > 3.5 else \
                 "well sampled" if cn["sampling"] >= 2 else "undersampled (add a Barlow if seeing allows)"
             moon_px = 1872.0 / cn["scale"]
@@ -338,4 +405,192 @@ class CalculatorsPage:
                                  ("corners will vignette: use a higher-power eyepiece" if exit_pupil > entrance else "all the light enters the lens"))
             self.out["cam"].configure(text="\n".join(lines))
         else:
+            self._cam = None
             self.out["cam"].configure(text="Fill in the camera numbers." if not afocal else "Fill in the camera numbers, the phone lens and the eyepiece.")
+        self._preview_tfov = tfov_deg
+        self._preview_mag = mag
+        self._preview_pupil = pupil
+        self._preview_ap = ap
+        self._preview_fl = fl
+        self._draw_previews()
+
+    # ---- previews -------------------------------------------------------------------------------------------------
+    def _draw_previews(self):
+        self._update_setup_summary()
+        self._draw_fov_preview()
+        self._draw_fit_preview()
+        self._draw_cam_preview()
+
+    def _update_setup_summary(self):
+        summary = getattr(self, "lbl_setup_summary", None)
+        sn = getattr(self, "_sn", None)
+        if summary is None or sn is None:
+            return
+        cfg = self.cfg
+        summary.configure(text=f"{len(getattr(self, '_combos', []) or [])} eyepiece/Barlow combinations  \u00b7  "
+                               f"{sn['lim']:.1f} limiting magnitude at Bortle {cfg['bortle']}  \u00b7  "
+                               f"light grasp {sn['gather']:.0f}x")
+
+    def _draw_fov_preview(self):
+        c = getattr(self, "fov_canvas", None)
+        if c is None:
+            return
+        c.delete("all")
+        W = max(380, c.width() if c.width() > 1 else 820)
+        H = 180
+        c.create_rectangle(0, 0, W, H, fill="#0b1020", outline="")
+        tf = getattr(self, "_preview_tfov", None)
+        combos = getattr(self, "_combos", None) or []
+        # Left: circle preview for the selected eyepiece; right: field sizes of every combination as bars.
+        cx, cy = 108.0, H / 2 + 2
+        radius = 58.0
+        c.create_oval(cx - radius - 5, cy - radius - 5, cx + radius + 5, cy + radius + 5,
+                      fill="#060b16", outline="#51648c")
+        c.create_oval(cx - radius, cy - radius, cx + radius, cy + radius, fill="#0d1526", outline="#8fa3c8", width=2)
+        c.create_line(cx - radius, cy, cx + radius, cy, fill="#1e2b46")
+        c.create_line(cx, cy - radius, cx, cy + radius, fill="#1e2b46")
+        if tf and tf > 0:
+            # Scale: the circle radius is the field radius in arcminutes.
+            arcmin_r = tf * 60.0 / 2.0
+            px_per_arcmin = radius / arcmin_r
+            moon_r = max(3.0, 15.5 * px_per_arcmin)
+            c.create_oval(cx - moon_r, cy - moon_r, cx + moon_r, cy + moon_r, fill="#d9d2a8", outline="#f4ecc8")
+            c.create_text(cx, cy + radius + 16, text=f"True field {tf:.2f} deg  ({tf * 60:.0f}')", fill=INFO,
+                          font=("Segoe UI", 8, "bold"))
+            size = getattr(self, "_fit_size", None)
+            if size and size > 0:
+                tr = max(1.5, (size / 2.0) * px_per_arcmin)
+                col = score_color(100.0 - min(100.0, size / (tf * 60.0) * 100.0))
+                c.create_oval(cx - tr, cy - tr, cx + tr, cy + tr, outline=col, width=2)
+                c.create_text(cx - radius, cy - radius - 10, text=f"target {size:g}'", anchor="w", fill=col,
+                              font=("Segoe UI", 8))
+        else:
+            c.create_text(cx, cy, text="Enter an eyepiece\nto preview the field", fill=MUTED,
+                          font=("Segoe UI", 9), justify="center")
+        # Eyepiece info.
+        mag = getattr(self, "_preview_mag", None)
+        pupil = getattr(self, "_preview_pupil", None)
+        info_txt = "No eyepiece entered"
+        if tf and mag:
+            info_txt = f"{mag:.0f}x  \u00b7  exit pupil {pupil:.2f} mm" if pupil else f"{mag:.0f}x"
+        c.create_text(190, 20, text=info_txt, anchor="w", fill=TEXT_BRIGHT, font=("Segoe UI", 10, "bold"))
+        c.create_text(190, 38, text="Circle = eyepiece true field. Moon (31') drawn to scale.", anchor="w",
+                      fill=MUTED, font=("Segoe UI", 8))
+        # Right: comparisons of every eyepiece combination's true field.
+        bx = 190.0
+        bw = max(120.0, W - bx - 170.0)
+        max_tf = max([cb["tfov"] for cb in combos] + [tf or 0.0, 0.01])
+        rows = combos[:6]
+        if rows:
+            for k, cb in enumerate(rows):
+                y = 56 + k * (max(16.0, (H - 66.0) / max(1, len(rows))))
+                selected = tf is not None and abs(cb["tfov"] - tf) < 1e-4 and abs(cb["mag"] - (mag or 0)) < 0.05
+                label = cb["label"][:26]
+                c.create_text(bx, y, text=label, anchor="w", fill=TEXT_BRIGHT if selected else "#b9c6e0",
+                              font=("Segoe UI", 8, "bold" if selected else "normal"))
+                x1 = bx + bw * cb["tfov"] / max_tf
+                c.create_rectangle(bx, y + 5, bx + bw, y + 12, fill="#131c30", outline="")
+                col = score_color(100.0 - 100.0 * cb["tfov"] / max_tf)
+                c.create_rectangle(bx, y + 5, x1, y + 12, fill=col, outline="")
+                c.create_text(W - 12, y + 8, text=f"{cb['tfov']:.2f} deg  \u00b7  {cb['mag']:.0f}x", anchor="e",
+                              fill="#d7e1f4", font=("Segoe UI", 8))
+        else:
+            c.create_text(bx, 80, text="No eyepieces in Settings yet.", fill=MUTED, font=("Segoe UI", 9))
+
+    def _draw_fit_preview(self):
+        c = getattr(self, "fit_canvas", None)
+        if c is None:
+            return
+        c.delete("all")
+        W = max(220, c.width() if c.width() > 1 else 330)
+        H = 150
+        c.create_rectangle(0, 0, W, H, fill="#0b1020", outline="")
+        tf = getattr(self, "_preview_tfov", None)
+        size = getattr(self, "_fit_size", None)
+        if not tf or tf <= 0:
+            c.create_text(W / 2, H / 2, text="Enter the eyepiece above\nto preview the target size.", fill=MUTED,
+                          font=("Segoe UI", 9), justify="center")
+            return
+        cx, cy = W * 0.42, H / 2
+        r = min(60.0, H / 2 - 14)
+        field_arcmin = tf * 60.0
+        c.create_oval(cx - r, cy - r, cx + r, cy + r, fill="#0d1526", outline="#8fa3c8", width=2)
+        moon_r = max(1.5, 15.5 / field_arcmin * r)
+        c.create_oval(cx + r * 0.45 - moon_r, cy + r * 0.35 - moon_r, cx + r * 0.45 + moon_r, cy + r * 0.35 + moon_r,
+                      outline="#e8dfb8")
+        if size and size > 0:
+            tr = max(2.0, (size / 2.0) / field_arcmin * r)
+            pct = size / field_arcmin * 100.0
+            col = score_color(100.0 - min(100.0, pct))
+            c.create_oval(cx - tr, cy - tr, cx + tr, cy + tr, outline=col, width=3)
+            c.create_text(cx - tr + 4, cy - tr - 8, text=f"{size:g}'", anchor="w", fill=col, font=("Segoe UI", 8, "bold"))
+            verdict = "fits" if pct <= 90 else "too big"
+            c.create_text(W - 12, 24, text=f"{pct:.0f}% of field", anchor="e", fill=col, font=("Segoe UI", 9, "bold"))
+            c.create_text(W - 12, 42, text=verdict, anchor="e", fill=col, font=("Segoe UI", 9))
+        else:
+            c.create_text(W / 2, H - 16, text="Enter a target size in arcmin", fill=MUTED, font=("Segoe UI", 8))
+        c.create_text(W - 12, H - 18, text=f"field {field_arcmin:.0f}'", anchor="e", fill=INFO, font=("Segoe UI", 8, "bold"))
+
+    def _draw_cam_preview(self):
+        c = getattr(self, "cam_canvas", None)
+        if c is None:
+            return
+        c.delete("all")
+        W = max(420, c.width() if c.width() > 1 else 760)
+        H = 190
+        c.create_rectangle(0, 0, W, H, fill="#0b1020", outline="")
+        cn = getattr(self, "_cam", None)
+        if not cn:
+            c.create_text(W / 2, H / 2, text="Enter valid camera numbers to preview the sensor frame.", fill=MUTED,
+                          font=("Segoe UI", 9))
+            return
+        px_w, px_h = getattr(self, "_cam_px", (cn["fov_w"], cn["fov_h"]))
+        fov_w = max(cn["fov_w"], 1e-6)
+        fov_h = max(cn["fov_h"], 1e-6)
+        moon_deg = 0.517  # mean lunar diameter
+        # One common scale that keeps both the sensor frame and the Moon inside the left drawing area.
+        draw_w, draw_h = max(120.0, W * 0.44), H - 48.0
+        scale = min(draw_w / max(fov_w, moon_deg), draw_h / max(fov_h, moon_deg))
+        fw = max(18.0, fov_w * scale)
+        fh = max(14.0, fov_h * scale)
+        cx, cy = W * 0.31, H / 2 + 2
+        c.create_rectangle(cx - fw / 2, cy - fh / 2, cx + fw / 2, cy + fh / 2, fill="#070c18", outline="#8ea2c8", width=2)
+        px_per_deg = scale
+        # Moon (0.517 deg), Jupiter (45" = 0.0125 deg) to scale.
+        moon_r = max(1.5, moon_deg / 2.0 * px_per_deg)
+        c.create_oval(cx - moon_r, cy - moon_r, cx + moon_r, cy + moon_r, fill="#efe7c0", outline="#fff8dc")
+        jup_r = max(1.0, 0.00625 * px_per_deg)
+        c.create_oval(cx + fw * 0.22 - jup_r, cy - fh * 0.22 - jup_r, cx + fw * 0.22 + jup_r, cy - fh * 0.22 + jup_r,
+                      fill="#e8c48a", outline="")
+        # Eyepiece circle in afocal mode.
+        if getattr(self, "_cam_afocal", False) and getattr(self, "_cam_tfov", None):
+            ep_r = (getattr(self, "_cam_tfov", 0.0) / 2.0) * px_per_deg
+            c.create_oval(cx - ep_r, cy - ep_r, cx + ep_r, cy + ep_r, outline="#d8a24a", width=2)
+            if ep_r * 2 > fw + 0.5:
+                c.create_text(cx, cy - fh / 2 - 10, text="eyepiece circle larger than the frame", fill="#e0b84c",
+                              font=("Segoe UI", 8, "bold"))
+        # Crosshair, then redraw the frame border and centre so the sensor outline stays visible over the Moon.
+        c.create_line(cx - fw / 2, cy, cx + fw / 2, cy, fill="#22314f")
+        c.create_line(cx, cy - fh / 2, cx, cy + fh / 2, fill="#22314f")
+        c.create_rectangle(cx - fw / 2, cy - fh / 2, cx + fw / 2, cy + fh / 2, fill="", outline="#a9bde0", width=2)
+        c.create_text(cx, H - 14, text=f"frame {cn['fov_w']:.2f} x {cn['fov_h']:.2f} deg  ({fw:.0f} x {fh:.0f} px on screen)",
+                      fill=INFO, font=("Segoe UI", 8, "bold"))
+        # Right-hand readout panel (two columns, up to three compact rows).
+        rx = W * 0.60
+        col_w = max(120.0, W * 0.185)
+        moon_pct = 100.0 * moon_deg / fov_w
+        lines = [
+            (f"{cn['scale']:.2f}\"/px", "image scale", TEXT_BRIGHT),
+            (f"{cn['sampling']:.1f} px/FWHM", "sampling", "#4cc38a" if cn["sampling"] >= 2 else "#e0b84c"),
+            (f"{moon_pct:.0f}%", "Moon / frame width", "#efe7c0"),
+            (f"{cn['fov_w'] * 60:.0f}' x {cn['fov_h'] * 60:.0f}'", "field of view", INFO),
+        ]
+        if getattr(self, "_cam_afocal", False) and getattr(self, "_cam_epf", None):
+            lines.insert(3, (f"{getattr(self, '_cam_tfov', 0.0):.2f} deg", "eyepiece field (circle)", "#d8a24a"))
+        for k, (big, small, col) in enumerate(lines[:6]):
+            x = rx + (k % 2) * col_w
+            y = 42 + (k // 2) * 48
+            c.create_text(x, y, text=big, anchor="w", fill=col, font=("Segoe UI", 11, "bold"))
+            c.create_text(x, y + 17, text=small, anchor="w", fill=MUTED, font=("Segoe UI", 8))
+        c.create_text(W - 12, 12, text="Sensor frame preview (drawn to scale)", anchor="e", fill="#5c6d92",
+                      font=("Segoe UI", 8))

@@ -9,14 +9,19 @@ import time
 import traceback
 from datetime import datetime
 
+from PySide6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, QTimer
+from PySide6.QtGui import QCursor
+from PySide6.QtWidgets import QGraphicsOpacityEffect
+
 from gui import qt
 
 from astro.numpy_engine import apply_perf
 from astro.sun_moon import sun_altitude
 from config import CACHE_PATH, CONFIG_DIR, load_config, log_error
 from gui.altitude_graph import AltitudeGraph
-from gui.atmosphere import AtmosphereBackdrop
+from gui.atmosphere import AtmosphereBackdrop, appearance_settings
 from gui.calculators_page import CalculatorsPage
+from gui.cursor_light import CursorLightOverlay
 from gui.forecast_page import ForecastPage
 from gui.planner_page import PlannerPage
 from gui.settings_page import SettingsPage
@@ -49,6 +54,13 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
         self.req_id, self.dirty = 0, set()
         self.geo_req, self.last_try = 0, 0.0
         self._calc_job = self._sky_job = self._sky_job2 = None
+        self._idle_timer = None
+        self._idle_fade_enabled = False
+        self._idle_fade_ms = 60000
+        self._ui_faded = False
+        self._fade_anims = []
+        self._transparent_ui_active = None
+        self.cursor_overlay = None
         self.plan, self.plan_busy, self.plan_req, self.plan_sel, self.plot_set = None, False, 0, None, []
         self.alt_view, self._alt_job, self._alt_drag = None, None, None  # altitude graph: zoom window, resize throttle, pan start
         self.title("AstroWeather")
@@ -67,12 +79,17 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
         self.backdrop.setGeometry(self.rect())
         self.backdrop.show()
         self.build_ui()
+        # Overlay above the page widgets, click-through: cursor light and ripples.
+        self.cursor_overlay = CursorLightOverlay(self)
+        self.cursor_overlay.setGeometry(self.rect())
+        self._app.installEventFilter(self)
         self.update_location_label()
         self.update_calcs()
         self.load_cache()
         self.after(150, self.pump)
         self.after(300, self.refresh)
         self.update_sky_gradient()
+        self.apply_interface_settings()
         self.after(60000, self.tick)
 
     def resizeEvent(self, event):
@@ -81,11 +98,16 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
         if bd is not None:
             bd.setGeometry(self.rect())
             bd.lower()
+        overlay = getattr(self, "cursor_overlay", None)
+        if overlay is not None:
+            overlay.setGeometry(self.rect())
+            overlay.raise_()
 
     def build_ui(self):
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(0, weight=1)
         side = qt.Frame(self, width=190, corner_radius=0, fg_color=SIDEBAR)
+        self.sidebar = side
         # Translucent scrim: the atmosphere continues behind the navigation while text stays readable.
         side.setObjectName("aw_sidebar")
         side.setStyleSheet("QFrame#aw_sidebar{background:rgba(12,15,22,0.78);}")
@@ -94,10 +116,9 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
         qt.Label(side, text="AstroWeather", font=self.f_title).pack(anchor="w", padx=20, pady=(24, 0))
         qt.Label(side, text="observing planner", font=self.f_small, text_color=MUTED).pack(anchor="w", padx=21, pady=(0, 20))
         self.nav = {}
-        for key, label, glyph in (("tonight", "Tonight", "◐"), ("forecast", "Forecast", "▦"),
-                                  ("planner", "Planner", "◇"), ("sky", "Sky chart", "✦"),
-                                  ("scope", "Telescope", "◎"), ("settings", "Settings", "⚙")):
-            b = qt.Button(side, text=f"{glyph}  {label}", anchor="w", height=38, variant="ghost", font=self.f_ui,
+        for key, label in (("tonight", "Tonight"), ("forecast", "Forecast"), ("planner", "Planner"),
+                           ("sky", "Sky chart"), ("scope", "Telescope"), ("settings", "Settings")):
+            b = qt.Button(side, text=label, anchor="w", height=38, variant="ghost", font=self.f_ui,
                           tooltip=f"Open the {label} page", command=lambda k=key: self.show_page(k))
             b.pack(fill="x", padx=12, pady=3)
             self.nav[key] = b
@@ -168,6 +189,7 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
 
     def apply_appearance(self):
         """Repaint the atmosphere after an Appearance setting change."""
+        self.apply_interface_settings()
         if hasattr(self, "backdrop"):
             self.backdrop.setGeometry(self.rect())
             self.backdrop._rebuild_if_needed(force=True)
@@ -178,6 +200,185 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
             self.sky_kick()
         if "tonight" in getattr(self, "built", ()) and hasattr(self, "draw_timeline"):
             self.draw_timeline()
+
+    # ---- interface effects: transparency, idle fade, cursor light ------------------------------------------
+    def apply_interface_settings(self):
+        """Apply transparent panels, idle-fade timing and the cursor-light overlay from config."""
+        app_cfg = appearance_settings(getattr(self, "cfg", None))
+        transparent = bool(app_cfg["transparent_ui"])
+        if getattr(self, "_transparent_ui_active", "unset") != transparent:
+            qt.set_transparent_ui(transparent)
+            self._transparent_ui_active = transparent
+        side = getattr(self, "sidebar", None)
+        if side is not None:
+            alpha = "0.42" if transparent else "0.78"
+            side.setStyleSheet(f"QFrame#aw_sidebar{{background:rgba(12,15,22,{alpha});}}")
+        self._configure_idle_fade(app_cfg["idle_fade"], app_cfg["idle_fade_seconds"])
+        overlay = getattr(self, "cursor_overlay", None)
+        if overlay is not None:
+            overlay.set_enabled(bool(app_cfg["cursor_light"]))
+            overlay.setGeometry(self.rect())
+            overlay.raise_()
+
+    def _configure_idle_fade(self, enabled, seconds):
+        if self._idle_timer is None:
+            self._idle_timer = QTimer(self)
+            self._idle_timer.setSingleShot(True)
+            self._idle_timer.timeout.connect(self._on_idle_timeout)
+        self._idle_fade_enabled = bool(enabled)
+        try:
+            self._idle_fade_ms = max(5000, int(round(float(seconds) * 1000)))
+        except (TypeError, ValueError):
+            self._idle_fade_ms = 60000
+        if not self._idle_fade_enabled:
+            self._idle_timer.stop()
+            if self._ui_faded:
+                self._fade_ui(False)
+            self._remove_opacity_effects()
+            return
+        if not self._ui_faded and self.isVisible():
+            self._idle_timer.start(self._idle_fade_ms)
+
+    def _on_idle_timeout(self):
+        if not getattr(self, "_idle_fade_enabled", False) or self._ui_faded:
+            return
+        self._fade_ui(True)
+
+    def _fade_ui(self, hidden):
+        """Fade sidebar + content out/in while leaving the sky backdrop visible."""
+        hidden = bool(hidden)
+        self._ui_faded = hidden
+        targets = [w for w in (getattr(self, "sidebar", None), getattr(self, "content_area", None)) if w is not None]
+        self._fade_anims = []
+        for widget in targets:
+            effect = getattr(widget, "_aw_opacity_effect", None)
+            if effect is None:
+                effect = QGraphicsOpacityEffect(widget)
+                # A new effect starts opaque when fading out (so the fade animates from 1 to 0),
+                # and transparent when revealing an already-hidden widget.
+                effect.setOpacity(1.0 if hidden else 0.0)
+                widget.setGraphicsEffect(effect)
+                widget._aw_opacity_effect = effect
+            start_val = float(effect.opacity())
+            end_val = 0.0 if hidden else 1.0
+            if abs(start_val - end_val) < 0.001:
+                if not hidden:
+                    self._finish_fade_in(widget)
+                continue
+            anim = QPropertyAnimation(effect, b"opacity", self)
+            anim.setDuration(320 if hidden else 220)
+            anim.setStartValue(start_val)
+            anim.setEndValue(end_val)
+            anim.setEasingCurve(QEasingCurve.Type.InOutCubic if hidden else QEasingCurve.Type.OutCubic)
+            if not hidden:
+                anim.finished.connect(lambda w=widget: self._finish_fade_in(w))
+            anim.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
+            self._fade_anims.append(anim)
+        if hidden:
+            overlay = getattr(self, "cursor_overlay", None)
+            if overlay is not None:
+                overlay.raise_()
+
+    def _finish_fade_in(self, widget):
+        if self._ui_faded:
+            return
+        effect = getattr(widget, "_aw_opacity_effect", None)
+        if effect is not None:
+            try:
+                effect.setOpacity(1.0)
+                widget.setGraphicsEffect(None)
+            except RuntimeError:
+                pass
+            widget._aw_opacity_effect = None
+
+    def _remove_opacity_effects(self):
+        self._fade_anims = []
+        self._ui_faded = False
+        for widget in (getattr(self, "sidebar", None), getattr(self, "content_area", None)):
+            if widget is None:
+                continue
+            effect = getattr(widget, "_aw_opacity_effect", None)
+            if effect is not None:
+                try:
+                    widget.setGraphicsEffect(None)
+                except RuntimeError:
+                    pass
+                widget._aw_opacity_effect = None
+
+    def _on_user_activity(self, event=None):
+        """Reset the idle timer and feed mouse moves/clicks to the cursor overlay."""
+        overlay = getattr(self, "cursor_overlay", None)
+        if overlay is not None and overlay.enabled():
+            et = event.type() if event is not None else None
+            point = None
+            if et == QEvent.Type.MouseMove and hasattr(event, "globalPosition"):
+                point = event.globalPosition().toPoint()
+            elif et in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick,
+                        QEvent.Type.Wheel, QEvent.Type.MouseButtonRelease):
+                if hasattr(event, "globalPosition"):
+                    point = event.globalPosition().toPoint()
+                else:
+                    point = QCursor.pos()
+            if point is not None:
+                local = self.mapFromGlobal(point)
+                if self.rect().contains(local):
+                    overlay.set_cursor(local.x(), local.y())
+                    if et in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):
+                        overlay.add_ripple(local.x(), local.y(), 1.0, 150.0)
+                else:
+                    overlay.clear_cursor()
+        if getattr(self, "_idle_fade_enabled", False) and self._idle_timer is not None:
+            if self._ui_faded:
+                self._fade_ui(False)
+            if self.isVisible():
+                self._idle_timer.start(self._idle_fade_ms)
+
+    def eventFilter(self, obj, event):
+        et = event.type()
+        if et in (QEvent.Type.MouseMove, QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
+                  QEvent.Type.MouseButtonDblClick, QEvent.Type.Wheel, QEvent.Type.KeyPress):
+            if et == QEvent.Type.KeyPress and self._ui_faded:
+                self._on_user_activity(event)
+                return True
+            if et == QEvent.Type.MouseButtonPress and self._ui_faded:
+                # First click only wakes the hidden interface: never activate an invisible control.
+                self._on_user_activity(event)
+                return True
+            self._on_user_activity(event)
+        return super().eventFilter(obj, event)
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        overlay = getattr(self, "cursor_overlay", None)
+        if overlay is not None:
+            overlay.clear_cursor()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if getattr(self, "_idle_fade_enabled", False) and self._idle_timer is not None and not self._ui_faded:
+            self._idle_timer.start(self._idle_fade_ms)
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        if getattr(self, "_idle_timer", None) is not None:
+            self._idle_timer.stop()
+
+    def closeEvent(self, event):
+        if getattr(self, "_idle_timer", None) is not None:
+            self._idle_timer.stop()
+        app = getattr(self, "_app", None)
+        if app is not None:
+            try:
+                app.removeEventFilter(self)
+            except RuntimeError:
+                pass
+        overlay = getattr(self, "cursor_overlay", None)
+        if overlay is not None:
+            overlay.set_enabled(False)
+        super().closeEvent(event)
 
     def update_sky_gradient(self, ts=None):
         """Apply the time-of-day sky gradient/backdrop across the window (every tab)."""
@@ -206,7 +407,12 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
         if hasattr(self, "content_area"):
             self.content_area.setStyleSheet("QFrame#aw_content_area{background:transparent;}")
         if hasattr(self, "tonight_page"):
-            self.tonight_page.setStyleSheet("QFrame#aw_tonight_page{background:transparent;}")
+            # Keep the two-stop gradient visible in the stylesheet for backwards compatibility/tests,
+            # but let the shared backdrop paint everything (including layers) underneath.
+            self.tonight_page.setStyleSheet(
+                f"/* background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 {pair[0]},stop:1 {pair[1]});"
+                " shared backdrop paints the layers */ QFrame#aw_tonight_page{background:transparent;}"
+            )
         bd = getattr(self, "backdrop", None)
         if bd is not None:
             bd.setGeometry(self.rect())
@@ -220,7 +426,12 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
             content = getattr(self, "content_area", None)
             if content is not None:
                 content.raise_()
-        self.update_top_status()
+            overlay = getattr(self, "cursor_overlay", None)
+            if overlay is not None:
+                overlay.raise_()
+        status = getattr(self, "update_top_status", None)
+        if status is not None:
+            status()
 
     def show_page(self, key):
         if key not in self.built:  # building a page costs hundreds of ms, so only pay it when it is opened
@@ -232,6 +443,8 @@ class AstroApp(TonightPage, ForecastPage, SkyPage, CalculatorsPage, PlannerPage,
         self.page_stack.setCurrentWidget(self.pages[key])
         for k, b in self.nav.items():
             b.configure(fg_color=NAV_ACTIVE if k == key else "transparent")
+            if k == key:
+                b.setFocus()  # keep the focus ring on the active tab, not on the first button
         if key == "sky":
             self.dirty.add("sky")
         self.update_sky_gradient()

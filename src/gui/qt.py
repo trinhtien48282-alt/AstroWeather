@@ -13,6 +13,7 @@ import math
 import os
 import re
 import sys
+import weakref
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -32,6 +33,53 @@ _CHECK_ICON = (_ASSET_DIR / "check.svg").as_posix()
 _name_ids = itertools.count(1)
 NO_ALIGN = Qt.AlignmentFlag(0)
 _EXP, _MAX, _PREF = QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred
+
+# "Transparent interface" mode: every translucent surface registers here so toggling the
+# setting updates existing widgets immediately; lazily-built pages read the same flag.
+_TRANSPARENT_UI = False
+_APP_STYLED = False
+_SURFACE_WIDGETS = weakref.WeakSet()
+
+
+def is_transparent_ui():
+    return _TRANSPARENT_UI
+
+
+def _rgba(color, alpha):
+    """Return an rgba() string for a QColor-compatible colour, keeping invalid values unchanged."""
+    c = QColor(color)
+    if not c.isValid():
+        return color
+    return f"rgba({c.red()},{c.green()},{c.blue()},{alpha:g})"
+
+
+def _surface_color(color):
+    """Background for a card/panel/control, made translucent in transparent-interface mode."""
+    if not _TRANSPARENT_UI or not color or str(color).lower() == "transparent":
+        return color
+    key = str(color).strip().lower()
+    alpha = {"#1b1b1b": 0.56, "#141822": 0.48, "#0b1020": 0.50, "#101216": 0.42,
+             "#2b2b2b": 0.58, "#1f6aa5": 0.80, "#232a36": 0.58}.get(key, 0.58)
+    return _rgba(color, alpha)
+
+
+def _register_surface(widget):
+    _SURFACE_WIDGETS.add(widget)
+
+
+def set_transparent_ui(enabled):
+    """Toggle translucent GUI surfaces across all existing and future widgets."""
+    global _TRANSPARENT_UI
+    _TRANSPARENT_UI = bool(enabled)
+    for widget in list(_SURFACE_WIDGETS):
+        try:
+            widget._apply_surface_style()
+        except RuntimeError:
+            pass  # underlying C++ widget already deleted
+    if _APP_STYLED:
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(_app_stylesheet())
 
 
 def _panel_style(selector, name, bg):
@@ -202,6 +250,12 @@ class _LayoutMixin:
             p.setHeightForWidth(True)
             self.setSizePolicy(p)
         box = self._wrap(padx, pady, NO_ALIGN if wrapped and not horiz else _pack_align(anchor, horiz))
+        if wrapped and not horiz:
+            # Give a word-wrapped label the full width up to its wraplength (capped by
+            # QLabel.maximumWidth) and keep it pinned to the left instead of centred at
+            # its narrow height-for-width size hint.
+            box.setStretch(0, 1)
+            box.addStretch(0)
         stretch = 1 if expand else 0
         if side in ("right", "bottom"):
             layout.insertLayout(parent._n_start + 1, box, stretch)
@@ -267,7 +321,16 @@ class FrameWidget(_LayoutMixin, QFrame):
             name = f"aw{next(_name_ids)}"  # object-name selector: the card colour must not leak onto child labels/text boxes
             self.setObjectName(name)
             self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-            self.setStyleSheet(f"QFrame#{name}{{background:{fg_color};border-radius:{corner_radius}px;}}")
+            self._surface_name, self._surface_fg = name, fg_color
+            self._surface_radius = corner_radius
+            _register_surface(self)
+            self._apply_surface_style()
+
+    def _apply_surface_style(self):
+        name, fg = getattr(self, "_surface_name", None), getattr(self, "_surface_fg", None)
+        if name is None:
+            return
+        self.setStyleSheet(f"QFrame#{name}{{background:{_surface_color(fg)};border-radius:{self._surface_radius}px;}}")
 
 
 class LabelWidget(_LayoutMixin, QLabel):
@@ -301,6 +364,9 @@ class ButtonWidget(_LayoutMixin, QPushButton):
         self._variant = variant
         self._bg, self._fg, self._hover = fg_color, text_color, hover_color
         if tooltip: self.setToolTip(str(tooltip))
+        _register_surface(self)
+        self._style()
+    def _apply_surface_style(self):
         self._style()
     def _style(self):
         variants = {
@@ -316,6 +382,8 @@ class ButtonWidget(_LayoutMixin, QPushButton):
         hover = self._hover if self._hover is not None else base_hover
         pressed = base_pressed if bg == base_bg else hover
         disabled_bg = "transparent" if bg == "transparent" else DISABLED_BG
+        # In transparent-interface mode keep button surfaces translucent too.
+        bg, hover, pressed = _surface_color(bg), _surface_color(hover), _surface_color(pressed)
         align = "left" if self._anchor == "w" else "center"
         self.setStyleSheet(
             f"QPushButton{{background:{bg};color:{fg};border:1px solid transparent;border-radius:6px;padding:5px 9px;text-align:{align};outline:none;}}"
@@ -365,8 +433,14 @@ class TextBoxWidget(_LayoutMixin, QPlainTextEdit):
         if fg_color:
             name = f"aw{next(_name_ids)}"
             self.setObjectName(name)
-            self.setStyleSheet(_panel_style("QPlainTextEdit", name, fg_color))  # selector: keep scrollbars unstyled
+            self._surface_name, self._surface_fg = name, fg_color
+            _register_surface(self)
+            self._apply_surface_style()  # selector: keep scrollbars unstyled
         if tooltip: self.setToolTip(str(tooltip))
+    def _apply_surface_style(self):
+        name, fg = getattr(self, "_surface_name", None), getattr(self, "_surface_fg", None)
+        if name is not None:
+            self.setStyleSheet(_panel_style("QPlainTextEdit", name, _surface_color(fg)))
     def sizeHint(self):
         hint = super().sizeHint()
         return QSize(hint.width(), self._preferred_height) if self._preferred_height else hint
@@ -400,10 +474,12 @@ class BooleanVar:
 
 
 class SwitchWidget(_LayoutMixin, QCheckBox):
-    def __init__(self, master=None, text="", variable=None, command=None, font=None, state="normal", tooltip=None, **_):
+    def __init__(self, master=None, text="", variable=None, command=None, font=None, state="normal", tooltip=None,
+                 text_color=None, **_):
         super().__init__(str(text), _host(master)); self._init_layout()
         self.variable = variable or BooleanVar(); self.setChecked(self.variable.get()); self.setEnabled(state != "disabled")
         if font: self.setFont(_font(font))
+        if text_color: self.setStyleSheet(f"QCheckBox{{color:{text_color};}}")
         self.toggled.connect(self.variable.set)
         if command: self.toggled.connect(lambda _checked: command())
         if tooltip: self.setToolTip(str(tooltip))
@@ -447,10 +523,16 @@ class ScrollableWidget(_LayoutMixin, QScrollArea):
             name = f"aw{next(_name_ids)}"
             self.content.setObjectName(name)
             self.content.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-            self.content.setStyleSheet(f"#{name}{{background:{fg_color}}}")
+            self._surface_name, self._surface_fg = name, fg_color
+            _register_surface(self)
+            self._apply_surface_style()
         else:
             self.viewport().setAutoFillBackground(False)
             self.content.setAutoFillBackground(False)
+    def _apply_surface_style(self):
+        name, fg = getattr(self, "_surface_name", None), getattr(self, "_surface_fg", None)
+        if name is not None:
+            self.content.setStyleSheet(f"#{name}{{background:{_surface_color(fg)}}}")
     def grid_columnconfigure(self, column, weight=0, minsize=0, **_):
         self.content._grid_col_cfg[column] = (weight, minsize)
         layout = self.content.layout()
@@ -506,8 +588,14 @@ class RichTextWidget(_LayoutMixin, QTextBrowser):
         if fg_color and fg_color != "transparent":
             name = f"aw{next(_name_ids)}"
             self.setObjectName(name)
-            self.setStyleSheet(_panel_style("QTextBrowser", name, fg_color))
+            self._surface_name, self._surface_fg = name, fg_color
+            _register_surface(self)
+            self._apply_surface_style()
         if tooltip: self.setToolTip(str(tooltip))
+    def _apply_surface_style(self):
+        name, fg = getattr(self, "_surface_name", None), getattr(self, "_surface_fg", None)
+        if name is not None:
+            self.setStyleSheet(_panel_style("QTextBrowser", name, _surface_color(fg)))
 
 
 class Canvas(_LayoutMixin, QWidget):
@@ -519,9 +607,17 @@ class Canvas(_LayoutMixin, QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._hint = QSize(width or 120, height or 100)  # pack without fill/expand keeps the requested size, like Tk
         self.setMouseTracking(True)                      # Tk <Motion> fires without a button held (altitude-graph crosshair)
-        self.bg = bg; self.items = []; self.scroll_width = 0; self.xoff = 0; self._scroll_cb = None; self._bindings = {}; self._increment = xscrollincrement
+        self._surface_orig_bg = bg
+        self.bg = "transparent" if _TRANSPARENT_UI and str(bg).lower() != "transparent" else bg
+        self.items = []; self.scroll_width = 0; self.xoff = 0; self._scroll_cb = None; self._bindings = {}; self._increment = xscrollincrement
         self._batch_depth = 0; self._dirty = False
         if tooltip: self.setToolTip(str(tooltip))
+        _register_surface(self)
+    def _apply_surface_style(self):
+        orig = getattr(self, "_surface_orig_bg", self.bg)
+        # Canvases sit inside cards; in transparent mode let the translucent card/sky show through.
+        self.bg = "transparent" if _TRANSPARENT_UI and str(orig).lower() != "transparent" else orig
+        self.update()
     def begin_batch(self): self._batch_depth += 1
     def end_batch(self):
         if self._batch_depth > 0:
@@ -562,7 +658,9 @@ class Canvas(_LayoutMixin, QWidget):
         if "scrollregion" in kwargs:
             region = kwargs["scrollregion"]; self.scroll_width = max(0, int(region[2])); self._scroll_update()
         if "xscrollcommand" in kwargs: self._scroll_cb = kwargs["xscrollcommand"]; self._scroll_update()
-        if "bg" in kwargs: self.bg = kwargs["bg"]
+        if "bg" in kwargs:
+            self._surface_orig_bg = kwargs["bg"]
+            self.bg = "transparent" if _TRANSPARENT_UI and str(kwargs["bg"]).lower() != "transparent" else kwargs["bg"]
     config = configure
     def _scroll_update(self):
         if self._scroll_cb:
@@ -618,7 +716,9 @@ class Canvas(_LayoutMixin, QWidget):
         p = QPainter(self)
         drawn = 0
         try:
-            p.setRenderHint(QPainter.RenderHint.Antialiasing); p.fillRect(self.rect(), QColor(self.bg))
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            if self.bg and str(self.bg).lower() != "transparent":
+                p.fillRect(self.rect(), QColor(self.bg))
             ev = event.rect()
             vl, vr, vt, vb = ev.left() + self.xoff, ev.right() + 1 + self.xoff, ev.top(), ev.bottom() + 1  # exposed area, xoff included
             p.translate(-self.xoff, 0)
@@ -656,8 +756,61 @@ class FontWidget(QFont):
         super().__init__(_resolve_family(family)); self.setPixelSize(max(1, int(size))); self.setBold(weight == "bold")
 
 
+def _app_stylesheet():
+    """Global QSS; transparent-interface mode swaps opaque field/tab fills for rgba."""
+    tr = _TRANSPARENT_UI
+    field_bg = "rgba(16,24,42,0.56)" if tr else "#10182a"
+    field_disabled = "rgba(21,26,36,0.55)" if tr else "#151a24"
+    panel_bg = "rgba(16,24,42,0.50)" if tr else "#10182a"
+    tab_bg = "rgba(17,26,45,0.55)" if tr else "#111a2d"
+    tab_sel = "rgba(29,44,70,0.75)" if tr else "#1d2c46"
+    return (
+        f"QWidget{{color:{TEXT}}}"
+        f" QToolTip{{background:{CARD};color:{TEXT_BRIGHT};border:1px solid {BORDER};border-radius:4px;padding:4px 6px;}}"
+        f" QLabel:disabled,QCheckBox:disabled{{color:{DISABLED_FG};}}"
+        f" QLineEdit,QComboBox{{background:{field_bg};border:1px solid {BORDER};border-radius:5px;padding:5px 8px;color:{TEXT};selection-background-color:{ACCENT};selection-color:#ffffff;}}"
+        f" QLineEdit:focus,QComboBox:focus,QPlainTextEdit:focus,QTextBrowser:focus{{border:1px solid {FOCUS};}}"
+        f" QLineEdit:disabled,QComboBox:disabled{{background:{field_disabled};color:{DISABLED_FG};border-color:#252f41;}}"
+        " QComboBox::drop-down{border:none;width:22px;}"
+        f" QComboBox QAbstractItemView{{background:{field_bg};color:{TEXT};border:1px solid {BORDER};selection-background-color:{ACCENT};selection-color:#ffffff;outline:0;}}"
+        f" QPlainTextEdit,QTextBrowser{{background:{panel_bg};color:{TEXT};border:1px solid {BORDER_SOFT};border-radius:{PANEL_RADIUS}px;padding:{PANEL_PADDING}px;selection-background-color:{ACCENT};selection-color:#ffffff;}}"
+        f" QCheckBox{{spacing:8px;color:{TEXT};}}"
+        f" QCheckBox::indicator{{width:16px;height:16px;border:1px solid #3a4560;border-radius:4px;background:{field_bg};}}"
+        f" QCheckBox::indicator:hover{{border-color:{FOCUS};}}"
+        f" QCheckBox::indicator:checked{{background:{ACCENT};border-color:{ACCENT_HOVER};image:url(\"{_CHECK_ICON}\");}}"
+        f" QCheckBox::indicator:checked:hover{{background:{ACCENT_HOVER};}}"
+        f" QCheckBox::indicator:disabled{{background:{field_disabled};border-color:#252f41;}}"
+        f" QCheckBox::indicator:checked:disabled{{background:#263a52;border-color:#263a52;}}"
+        f" QTabWidget::pane{{border:1px solid {BORDER};border-radius:6px;top:-1px;background:transparent;}}"
+        f" QTabBar::tab{{padding:8px 14px;background:{tab_bg};color:{MUTED};border:1px solid transparent;border-top-left-radius:6px;border-top-right-radius:6px;margin-right:2px;}}"
+        f" QTabBar::tab:selected{{background:{tab_sel};color:{TEXT_STRONG};border-color:{BORDER};}}"
+        f" QTabBar::tab:hover:!selected{{background:#162238;color:{TEXT};}}"
+        f" QTabBar::tab:focus{{border-color:{FOCUS};}}"
+        f" QSlider::groove:horizontal{{height:4px;background:{BORDER};border-radius:2px;}}"
+        f" QSlider::sub-page:horizontal{{background:{ACCENT};border-radius:2px;}}"
+        f" QSlider::add-page:horizontal{{background:{BORDER};border-radius:2px;}}"
+        f" QSlider::handle:horizontal{{background:{TEXT_BRIGHT};width:12px;margin:-5px 0;border-radius:6px;border:1px solid {ACCENT};}}"
+        f" QSlider::handle:horizontal:hover{{background:#ffffff;border-color:{FOCUS};}}"
+        f" QSlider::handle:horizontal:pressed{{background:{FOCUS};}}"
+        f" QSlider::groove:horizontal:disabled{{background:#1b2230;}}"
+        " QScrollArea{background:transparent;border:none;}"
+        " QAbstractScrollArea::corner{background:transparent;}"
+        " QScrollBar:vertical{background:transparent;width:10px;margin:2px;}"
+        " QScrollBar:horizontal{background:transparent;height:10px;margin:2px;}"
+        " QScrollBar::handle:vertical{background:rgba(140,160,200,0.32);border-radius:4px;min-height:28px;}"
+        " QScrollBar::handle:horizontal{background:rgba(140,160,200,0.32);border-radius:4px;min-width:28px;}"
+        " QScrollBar::handle:vertical:hover,QScrollBar::handle:horizontal:hover{background:rgba(165,190,235,0.55);}"
+        " QScrollBar::handle:vertical:pressed,QScrollBar::handle:horizontal:pressed{background:rgba(94,200,255,0.75);}"
+        " QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0px;width:0px;border:none;background:none;}"
+        " QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal{width:0px;height:0px;border:none;background:none;}"
+        " QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical,"
+        "QScrollBar::add-page:horizontal,QScrollBar::sub-page:horizontal{background:transparent;}"
+    )
+
+
 class AppWindowWidget(_LayoutMixin, QWidget):
     def __init__(self):
+        global _APP_STYLED
         self._app = QApplication.instance() or QApplication([])
         base = QFont(font_families()[0]); base.setPixelSize(13)  # CTk default 13 px; NOT in the stylesheet, or it would override every setFont()
         self._app.setFont(base)
@@ -670,48 +823,8 @@ class AppWindowWidget(_LayoutMixin, QWidget):
         palette.setColor(QPalette.ColorRole.ButtonText, QColor("#d0d4dc"))
         palette.setColor(QPalette.ColorRole.Highlight, QColor("#1f6aa5"))
         self._app.setPalette(palette)
-        self._app.setStyleSheet(
-            f"QWidget{{color:{TEXT}}}"
-            f" QToolTip{{background:{CARD};color:{TEXT_BRIGHT};border:1px solid {BORDER};border-radius:4px;padding:4px 6px;}}"
-            f" QLabel:disabled,QCheckBox:disabled{{color:{DISABLED_FG};}}"
-            f" QLineEdit,QComboBox{{background:#10182a;border:1px solid {BORDER};border-radius:5px;padding:5px 8px;color:{TEXT};selection-background-color:{ACCENT};selection-color:#ffffff;}}"
-            f" QLineEdit:focus,QComboBox:focus,QPlainTextEdit:focus,QTextBrowser:focus{{border:1px solid {FOCUS};}}"
-            f" QLineEdit:disabled,QComboBox:disabled{{background:#151a24;color:{DISABLED_FG};border-color:#252f41;}}"
-            " QComboBox::drop-down{border:none;width:22px;}"
-            f" QComboBox QAbstractItemView{{background:#10182a;color:{TEXT};border:1px solid {BORDER};selection-background-color:{ACCENT};selection-color:#ffffff;outline:0;}}"
-            f" QPlainTextEdit,QTextBrowser{{background:#10182a;color:{TEXT};border:1px solid {BORDER_SOFT};border-radius:{PANEL_RADIUS}px;padding:{PANEL_PADDING}px;selection-background-color:{ACCENT};selection-color:#ffffff;}}"
-            f" QCheckBox{{spacing:8px;color:{TEXT};}}"
-            f" QCheckBox::indicator{{width:16px;height:16px;border:1px solid #3a4560;border-radius:4px;background:#10182a;}}"
-            f" QCheckBox::indicator:hover{{border-color:{FOCUS};}}"
-            f" QCheckBox::indicator:checked{{background:{ACCENT};border-color:{ACCENT_HOVER};image:url(\"{_CHECK_ICON}\");}}"
-            f" QCheckBox::indicator:checked:hover{{background:{ACCENT_HOVER};}}"
-            f" QCheckBox::indicator:disabled{{background:#151a24;border-color:#252f41;}}"
-            f" QCheckBox::indicator:checked:disabled{{background:#263a52;border-color:#263a52;}}"
-            f" QTabWidget::pane{{border:1px solid {BORDER};border-radius:6px;top:-1px;background:transparent;}}"
-            f" QTabBar::tab{{padding:8px 14px;background:#111a2d;color:{MUTED};border:1px solid transparent;border-top-left-radius:6px;border-top-right-radius:6px;margin-right:2px;}}"
-            f" QTabBar::tab:selected{{background:#1d2c46;color:{TEXT_STRONG};border-color:{BORDER};}}"
-            f" QTabBar::tab:hover:!selected{{background:#162238;color:{TEXT};}}"
-            f" QTabBar::tab:focus{{border-color:{FOCUS};}}"
-            f" QSlider::groove:horizontal{{height:4px;background:{BORDER};border-radius:2px;}}"
-            f" QSlider::sub-page:horizontal{{background:{ACCENT};border-radius:2px;}}"
-            f" QSlider::add-page:horizontal{{background:{BORDER};border-radius:2px;}}"
-            f" QSlider::handle:horizontal{{background:{TEXT_BRIGHT};width:12px;margin:-5px 0;border-radius:6px;border:1px solid {ACCENT};}}"
-            f" QSlider::handle:horizontal:hover{{background:#ffffff;border-color:{FOCUS};}}"
-            f" QSlider::handle:horizontal:pressed{{background:{FOCUS};}}"
-            f" QSlider::groove:horizontal:disabled{{background:#1b2230;}}"
-            " QScrollArea{background:transparent;border:none;}"
-            " QAbstractScrollArea::corner{background:transparent;}"
-            " QScrollBar:vertical{background:transparent;width:10px;margin:2px;}"
-            " QScrollBar:horizontal{background:transparent;height:10px;margin:2px;}"
-            " QScrollBar::handle:vertical{background:rgba(140,160,200,0.32);border-radius:4px;min-height:28px;}"
-            " QScrollBar::handle:horizontal{background:rgba(140,160,200,0.32);border-radius:4px;min-width:28px;}"
-            " QScrollBar::handle:vertical:hover,QScrollBar::handle:horizontal:hover{background:rgba(165,190,235,0.55);}"
-            " QScrollBar::handle:vertical:pressed,QScrollBar::handle:horizontal:pressed{background:rgba(94,200,255,0.75);}"
-            " QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0px;width:0px;border:none;background:none;}"
-            " QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal{width:0px;height:0px;border:none;background:none;}"
-            " QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical,"
-            "QScrollBar::add-page:horizontal,QScrollBar::sub-page:horizontal{background:transparent;}"
-        )
+        self._app.setStyleSheet(_app_stylesheet())
+        _APP_STYLED = True
         super().__init__(); self._init_layout(); self._timers = {}; self._timer_ids = itertools.count(1)
     def title(self, text): self.setWindowTitle(text)
     def geometry(self, s):

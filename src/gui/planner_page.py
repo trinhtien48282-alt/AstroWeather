@@ -15,6 +15,16 @@ from planner.planner import PLAN_KINDS, run_planner
 from weather.analysis import fmt_clock
 
 
+def score_bar(score, width=5):
+    """Compact ASCII score bar that renders in every monospace font."""
+    try:
+        pct = max(0.0, min(100.0, float(score))) / 100.0
+    except (TypeError, ValueError):
+        pct = 0.0
+    filled = int(round(pct * width))
+    return "#" * filled + "-" * (width - filled)
+
+
 class PlannerPage:
     """Planner page: controls, ranked list, plan detail and the planner worker hand-off."""
 
@@ -55,7 +65,7 @@ class PlannerPage:
         self.btn_plan.pack(side="left")
         self.plan_status = qt.Label(ctrl, text="Local time, format YYYY-MM-DD HH:MM", font=self.f_small, text_color=MUTED,
                                     anchor="w", justify="left", wraplength=1000)
-        self.plan_status.pack(fill="x", padx=12, pady=(0, 8))
+        self.plan_status.pack(fill="x", padx=12, pady=(0, 8), anchor="w")
 
         body = qt.Frame(page, fg_color="transparent")
         body.grid(row=1, column=0, sticky="nsew", padx=14, pady=(0, 12))
@@ -64,7 +74,7 @@ class PlannerPage:
         left = qt.Frame(body, fg_color=CARD, corner_radius=CARD_RADIUS)
         left.grid(row=0, column=0, sticky="nsew", padx=4)
         left.grid_rowconfigure(1, weight=1)
-        qt.Label(left, text=f"{' #':<4}{'Target':<21}{'Score':>5}{'Peak':>5}  Best", font=self.f_mono_s, anchor="w",
+        qt.Label(left, text=f"{' #':<4}{'Target':<20}{'Score':<10}{'Peak':<6}Best", font=self.f_mono_s, anchor="w",
                      justify="left", text_color=MUTED, wraplength=1000).grid(row=0, column=0, sticky="ew", padx=12, pady=(8, 0))
         self.plan_list = qt.ScrollableFrame(left, fg_color=DEEP, width=380)
         self.plan_list.grid(row=1, column=0, sticky="nsew", padx=8, pady=8)
@@ -85,8 +95,10 @@ class PlannerPage:
                           command=lambda k=key: self.plot_preset(k)).pack(side="left", padx=4)
         qt.Button(tools, text="Fit", width=44, height=28, font=self.f_small, variant="secondary",
                       tooltip="Reset the graph zoom to the full plan range", command=self.alt_fit).pack(side="left", padx=4)
-        qt.Label(right, text="click a target to add/remove it; wheel zooms, drag pans", font=self.f_small,
-                     text_color=INFO, anchor="w", wraplength=1000).grid(row=2, column=0, sticky="ew", pady=(4, 0))
+        hint_row = qt.Frame(right, fg_color="transparent")
+        hint_row.grid(row=2, column=0, sticky="ew", pady=(4, 0))
+        qt.Label(hint_row, text="click a target to add/remove it; wheel zooms, drag pans", font=self.f_small,
+                 text_color=INFO, anchor="w", wraplength=1000).pack(side="left", fill="x", expand=True)
         self.alt_canvas = qt.Canvas(right, width=ALT_W, height=ALT_H, bg=DEEP, highlightthickness=0,
                                     tooltip="Altitude over time for the plotted targets; double-click to fit")
         self.alt_canvas.grid(row=3, column=0, sticky="nsew", pady=(4, 0))
@@ -181,8 +193,9 @@ class PlannerPage:
         off = self.plan["offset"]
         for k, r in enumerate(self.plan["rows"][:60]):
             mark = "●" if r["ti"] in self.plot_set else " "
-            label = f"{r['id']} {r['name']}".strip()[:20]
-            text = f"{mark}{k + 1:>2} {label:<20}{r['score']:>5.0f}{r['peak_alt']:>4.0f}d {fmt_clock(r['best_ts'], off)}"
+            label = f"{r['id']} {r['name']}".strip()[:19]
+            bar = score_bar(r["score"], 5)
+            text = f"{mark}{k + 1:>2} {label:<19} {bar} {r['score']:>3.0f} {r['peak_alt']:>4.0f}d {fmt_clock(r['best_ts'], off)}"
             qt.Button(self.plan_list, text=text, anchor="w", height=26, font=self.f_mono_s, variant="ghost",
                           fg_color=NAV_ACTIVE if k == self.plan_sel else None,
                           text_color=score_color(r["score"]),
@@ -223,8 +236,12 @@ class PlannerPage:
             lines += ["", f"Eyepiece: {v['label']} = {v['mag']:.0f}x, {v['tfov'] * 60:.0f}' field, exit pupil {v['pupil']:.1f} mm",
                       f"Why: {r['view_why']}."]
         p = r["parts"]
-        lines += ["", f"Score parts at the best moment: altitude {p['altitude']:.0f}, detectability {p['detectability']:.0f}, "
-                      f"conditions {p['conditions']:.0f}, Moon {p['moon']:.0f}, weather factor {r['gate'] * 100:.0f}%"]
+        lines += ["", "Score breakdown at the best moment:"]
+        for label, val in (("Altitude", p["altitude"]), ("Detectability", p["detectability"]),
+                           ("Conditions", p["conditions"]), ("Moon", p["moon"]),
+                           ("Weather", r["gate"] * 100.0)):
+            lines.append(f"  {label:<14}{score_bar(val, 12)} {val:>3.0f}")
+        lines.append(f"  Weather factor {r['gate'] * 100:.0f}% (sky quality gate at that moment)")
         self.set_text(self.box_plan, "\n".join(lines))
 
     def plot_preset(self, which):

@@ -26,8 +26,10 @@ DEFAULT_CONFIG = {
     # Sky-chart overlays: lines and names stay off so an upgrade does not change the chart; star_mag_limit is the faintest
     # catalogue star drawn (0 = only the named bright stars, max 8 to match the chart slider/Bortle limits).
     "sky": {"constellation_lines": False, "constellation_names": False, "star_mag_limit": 5.6, "clouds": False},
-    # Appearance: shared atmosphere backdrop (off/subtle/full), procedural clouds/stars and motion controls.
-    "appearance": {"atmosphere": "full", "clouds": True, "stars": True, "motion": True, "reduce_motion": False},
+    # Appearance: shared atmosphere backdrop (off/subtle/full), procedural clouds/stars, motion,
+    # transparent panels, idle UI fade and the cursor light/ripple overlay.
+    "appearance": {"atmosphere": "full", "clouds": True, "stars": True, "motion": True, "reduce_motion": False,
+                   "transparent_ui": False, "idle_fade": False, "idle_fade_seconds": 60, "cursor_light": False},
     "scope": {"name": "D76F700", "aperture": 76.0, "focal_length": 700.0, "obstruction_mm": 0.0, "mount": "AZ"},
     "eyepieces": [
         {"name": "20 mm", "fl": 20.0, "afov": 35.0},
@@ -119,9 +121,12 @@ def _sanitize_config(cfg):
         appearance["atmosphere"] = mode.strip().lower()
     else:
         appearance["atmosphere"] = DEFAULT_CONFIG["appearance"]["atmosphere"]
-    for key in ("clouds", "stars", "motion", "reduce_motion"):
+    for key in ("clouds", "stars", "motion", "reduce_motion", "transparent_ui", "idle_fade", "cursor_light"):
         if not isinstance(appearance.get(key), bool):
             appearance[key] = DEFAULT_CONFIG["appearance"][key]
+    # Idle-fade delay: 5 seconds to 1 hour; minutes * 60000 must also fit a signed 32-bit Qt timer.
+    appearance["idle_fade_seconds"] = int(_finite_float(
+        appearance.get("idle_fade_seconds"), DEFAULT_CONFIG["appearance"]["idle_fade_seconds"], 5.0, 3600.0))
 
     loc = cfg.get("location")
     try:

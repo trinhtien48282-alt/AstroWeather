@@ -46,10 +46,16 @@ def moon_pos(jd):
             "lon": lon % 360.0, "lat": lat, "par": par, "dist": 6378.14 / math.sin(rad(par))}
 
 
-def sun_altitude(ts, lat, lon):
+def sun_info(ts, lat, lon):
+    """Topocentric altitude and azimuth of the Sun in degrees."""
     jd = jd_from_ts(ts)
     s = sun_pos(jd)
-    return altaz(s["ra"], s["dec"], jd, lat, lon)[0]
+    alt, az = altaz(s["ra"], s["dec"], jd, lat, lon)
+    return {"alt": alt, "az": az}
+
+
+def sun_altitude(ts, lat, lon):
+    return sun_info(ts, lat, lon)["alt"]
 
 
 def moon_altitude(ts, lat, lon):

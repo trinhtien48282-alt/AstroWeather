@@ -8,6 +8,7 @@ size, time, data or appearance setting changes.
 """
 from __future__ import annotations
 
+import logging
 import math
 import random
 import time
@@ -17,8 +18,11 @@ from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPixmap, QPolygonF,
 from PySide6.QtWidgets import QWidget
 
 from astro.sky_style import sky_colors
-from astro.sun_moon import moon_info, sun_altitude
+from astro.sun_moon import moon_info, sun_info
+from gui.atmosphere_gl import SkyGLWidget, probe_opengl
 from gui.theme import DEEP
+
+logger = logging.getLogger(__name__)
 
 PAGE_INTENSITY = {
     "tonight": 1.0,
@@ -29,7 +33,10 @@ PAGE_INTENSITY = {
     "settings": 0.22,
 }
 APPEARANCE_MODES = ("off", "subtle", "full")
-APPEARANCE_DEFAULTS = {"atmosphere": "full", "clouds": True, "stars": True, "motion": True, "reduce_motion": False}
+IDLE_FADE_MIN = 5
+IDLE_FADE_MAX = 3600
+APPEARANCE_DEFAULTS = {"atmosphere": "full", "clouds": True, "stars": True, "motion": True, "reduce_motion": False,
+                       "transparent_ui": False, "idle_fade": False, "idle_fade_seconds": 60, "cursor_light": False}
 
 
 def _clamp(v, lo=0.0, hi=1.0):
@@ -56,9 +63,15 @@ def appearance_settings(cfg):
     if mode not in APPEARANCE_MODES:
         mode = APPEARANCE_DEFAULTS["atmosphere"]
     out = {"atmosphere": mode}
-    for key in ("clouds", "stars", "motion", "reduce_motion"):
+    for key in ("clouds", "stars", "motion", "reduce_motion", "transparent_ui", "idle_fade", "cursor_light"):
         value = raw.get(key, APPEARANCE_DEFAULTS[key])
         out[key] = value if isinstance(value, bool) else APPEARANCE_DEFAULTS[key]
+    default_secs = APPEARANCE_DEFAULTS["idle_fade_seconds"]
+    raw_secs = raw.get("idle_fade_seconds", default_secs)
+    secs = _finite(None if isinstance(raw_secs, bool) else raw_secs, default_secs)
+    if secs is None or secs < IDLE_FADE_MIN or secs > IDLE_FADE_MAX:
+        secs = default_secs
+    out["idle_fade_seconds"] = int(secs)
     return out
 
 
@@ -157,7 +170,12 @@ def build_atmosphere_state(analysis, cfg, ts=None, page="tonight"):
         lat, lon = float(loc.get("lat", 0.0)), float(loc.get("lon", 0.0))
     except (TypeError, ValueError):
         lat, lon = 0.0, 0.0
-    sun_alt = sun_altitude(ts, lat, lon)
+    try:
+        si = sun_info(ts, lat, lon)
+    except Exception:
+        si = {"alt": -30.0, "az": 180.0}
+    sun_alt = _finite(si.get("alt"), -30.0)
+    sun_az = _finite(si.get("az"), 180.0)
     try:
         mi = moon_info(ts, lat, lon)
     except Exception:
@@ -173,6 +191,7 @@ def build_atmosphere_state(analysis, cfg, ts=None, page="tonight"):
         "ts": ts,
         "page": page,
         "sun_alt": sun_alt,
+        "sun_az": sun_az,
         "moon_alt": _finite(mi.get("alt"), -90.0),
         "moon_az": _finite(mi.get("az"), 180.0),
         "moon_illum": _clamp(_finite(mi.get("illum"), 0.0)),
@@ -184,6 +203,7 @@ def build_atmosphere_state(analysis, cfg, ts=None, page="tonight"):
         "stars_on": bool(app["stars"]),
         "stars": star_density(sun_alt, (bands or {}).get("high"), bortle),
         "motion": bool(effective_motion(cfg)),
+        "transparent_ui": bool(app["transparent_ui"]),
         "dark": DEEP,
     }
 
@@ -194,11 +214,12 @@ def _state_key(state, w, h):
         int(w), int(h), state.get("page"), state.get("mode"),
         round(state.get("intensity", 0.0), 3),
         round((state.get("sun_alt") or 0.0) * 2.0) / 2.0,
+        round(state.get("sun_az", 180.0) / 10.0),
         round(state.get("moon_alt", -90.0) / 2.0) / 2.0,
         round(state.get("moon_az", 180.0) / 10.0),
         round(state.get("moon_illum", 0.0), 2),
         state.get("bortle"), state.get("clouds_on"), state.get("stars_on"),
-        round(state.get("stars", 0.0), 2),
+        round(state.get("stars", 0.0), 2), state.get("motion"), state.get("transparent_ui"),
         tuple(None if bands.get(k) is None else round(bands.get(k), 0) for k in ("total", "low", "mid", "high")),
         round(bands.get("wind", 0.0), 1), None if bands.get("wdir") is None else round(bands.get("wdir"), 0),
     )
@@ -207,7 +228,7 @@ def _state_key(state, w, h):
 class AtmosphereBackdrop(QWidget):
     """Window-level backdrop widget: cached gradient/stars/moon/horizon plus a drifting cloud layer."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, force_painter=False):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setAutoFillBackground(False)
@@ -216,6 +237,8 @@ class AtmosphereBackdrop(QWidget):
         self._key = None
         self._base_pixmap = None
         self._cloud_pixmap = None
+        self._horizon_pixmap = None
+        self._cloud_extra = 120
         self._phase = 0.0
         self._sidebar_width = 190
         self._render_count = 0
@@ -223,10 +246,28 @@ class AtmosphereBackdrop(QWidget):
         self._timer.setInterval(180)
         self._timer.timeout.connect(self._advance)
         self._cloud_offset = 0
+        self.renderer = "painter"
+        self._gl = None
+        self._last_tick = None
+        if not force_painter and probe_opengl():
+            try:
+                gl = SkyGLWidget(self)
+                gl.setGeometry(self.rect())
+                gl.failed.connect(self._fall_back_to_painter)
+                gl.show()
+                self._gl = gl
+                self.renderer = "gl"
+                self._timer.setInterval(33)  # ~30 fps for smooth cloud/water drift
+            except Exception as exc:
+                logger.warning("atmosphere GL setup failed, using painter fallback: %s", exc)
+                self._gl = None
+                self.renderer = "painter"
+                self._timer.setInterval(180)
 
     # ---- state / caching -------------------------------------------------------------------------------------
     def set_sidebar_width(self, width):
         self._sidebar_width = max(0, int(width))
+        self._rebuild_if_needed(force=True)
         self.update()
 
     def update_state(self, analysis, cfg, ts=None, page="tonight"):
@@ -243,7 +284,8 @@ class AtmosphereBackdrop(QWidget):
             # Not laid out yet: paintEvent/resizeEvent will render once the real size is known.
             return False
         key = _state_key(self._state, w, h)
-        if not force and key == self._key and self._base_pixmap is not None:
+        rendered = self.renderer == "gl" and self._gl is not None or self._base_pixmap is not None
+        if not force and key == self._key and rendered:
             return False
         self._key = key
         self._render(w, h)
@@ -258,27 +300,38 @@ class AtmosphereBackdrop(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if self._gl is not None:
+            self._gl.setGeometry(self.rect())
         self._rebuild_if_needed(force=True)
 
     def showEvent(self, event):
         super().showEvent(event)
+        self._last_tick = None
         self._rebuild_if_needed()
         self._sync_timer()
 
     def hideEvent(self, event):
         super().hideEvent(event)
         self._timer.stop()
+        self._last_tick = None
 
     def closeEvent(self, event):
         self._timer.stop()
+        self._last_tick = None
         super().closeEvent(event)
 
     def _sync_timer(self):
         state = self._state or {}
-        should = bool(
-            state.get("motion") and state.get("clouds_on") and state.get("mode") != "off"
-            and state.get("intensity", 0.0) > 0 and self._cloud_pixmap is not None and self.isVisible()
-        )
+        if self.renderer == "gl":
+            should = bool(
+                state.get("motion") and state.get("mode") != "off"
+                and state.get("intensity", 0.0) > 0 and self.isVisible() and self._gl is not None
+            )
+        else:
+            should = bool(
+                state.get("motion") and state.get("clouds_on") and state.get("mode") != "off"
+                and state.get("intensity", 0.0) > 0 and self._cloud_pixmap is not None and self.isVisible()
+            )
         if should and not self._timer.isActive():
             self._timer.start()
         elif not should and self._timer.isActive():
@@ -286,16 +339,62 @@ class AtmosphereBackdrop(QWidget):
 
     def _advance(self):
         state = self._state or {}
+        if self.renderer == "gl":
+            gl = self._gl
+            should = bool(
+                gl is not None and state.get("motion") and state.get("mode") != "off"
+                and state.get("intensity", 0.0) > 0 and self.isVisible()
+            )
+            if not should:
+                self._timer.stop()
+                self._last_tick = None
+                return
+            now = time.monotonic()
+            dt = 0.0 if self._last_tick is None else min(0.05, max(0.0, now - self._last_tick))
+            self._last_tick = now
+            gl.advance(dt)
+            return
         if not (state.get("motion") and state.get("clouds_on") and self.isVisible()):
             self._timer.stop()
             return
         self._phase = (self._phase + 0.018) % 1.0
         self.update()
 
+    def _fall_back_to_painter(self):
+        if self.renderer == "painter":
+            return
+        self.renderer = "painter"
+        gl = self._gl
+        self._gl = None
+        if gl is not None:
+            try:
+                gl.failed.disconnect(self._fall_back_to_painter)
+            except Exception:
+                pass
+            try:
+                gl.hide()
+                gl.deleteLater()
+            except Exception:
+                pass
+        logger.warning("atmosphere GL renderer failed; falling back to the QPainter backdrop")
+        self._timer.setInterval(180)
+        self._last_tick = None
+        self._key = None
+        self._rebuild_if_needed(force=True)
+        self.update()
+
     # ---- painting --------------------------------------------------------------------------------------------
     def _render(self, w, h):
         self._render_count += 1
         state = self._state
+        if self.renderer == "gl" and self._gl is not None:
+            sidebar_w = self._sidebar_width * (0.5 if state.get("transparent_ui") else 1.0)
+            self._gl.set_atmosphere(state, w, h, sidebar_w)
+            self._base_pixmap = None
+            self._cloud_pixmap = None
+            self._horizon_pixmap = None
+            self._sync_timer()
+            return
         intensity = _clamp(state.get("intensity", 0.0))
         base = QPixmap(w, h)
         base.fill(QColor(DEEP))
@@ -309,11 +408,14 @@ class AtmosphereBackdrop(QWidget):
                     self._paint_stars(p, w, h, state, intensity)
                 if state.get("moon_alt", -90.0) > -3.0 and state.get("moon_illum", 0.0) > 0.015:
                     self._paint_moon_halo(p, w, h, state, intensity)
-                self._paint_horizon(p, w, h, state, intensity)
             finally:
                 p.end()
         self._base_pixmap = base
 
+        if intensity > 0.0 and state.get("mode") != "off":
+            self._horizon_pixmap = self._render_horizon(w, h, state, intensity)
+        else:
+            self._horizon_pixmap = None
         if intensity > 0.0 and state.get("mode") != "off" and state.get("clouds_on"):
             self._cloud_pixmap = self._render_clouds(w, h, state, intensity)
         else:
@@ -378,6 +480,17 @@ class AtmosphereBackdrop(QWidget):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(halo)
         p.drawEllipse(QPointF(x, y), radius, radius)
+
+    def _render_horizon(self, w, h, state, intensity):
+        pix = QPixmap(w, h)
+        pix.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pix)
+        try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            self._paint_horizon(p, w, h, state, intensity)
+        finally:
+            p.end()
+        return pix
 
     def _paint_horizon(self, p, w, h, state, intensity):
         rng = random.Random(7331)
@@ -447,6 +560,8 @@ class AtmosphereBackdrop(QWidget):
         return sign * amplitude * math.sin(self._phase * 2.0 * math.pi)
 
     def paintEvent(self, event):
+        if self.renderer == "gl":
+            return
         p = QPainter(self)
         try:
             w, h = self.width(), self.height()
@@ -457,13 +572,22 @@ class AtmosphereBackdrop(QWidget):
             if self._cloud_pixmap is not None and not self._cloud_pixmap.isNull():
                 dx = self.cloud_offset()
                 p.drawPixmap(int(round(dx)), 0, self._cloud_pixmap)
+            if self._horizon_pixmap is not None and not self._horizon_pixmap.isNull():
+                p.drawPixmap(0, 0, self._horizon_pixmap)
             # Darkened sidebar scrim so navigation text stays high-contrast over the sky.
+            # Transparent-interface mode lets the sky show through with a much lighter scrim.
             sw = min(self._sidebar_width, w)
             if sw > 0:
+                light = bool((self._state or {}).get("transparent_ui"))
                 scrim = QLinearGradient(0.0, 0.0, float(sw), 0.0)
-                scrim.setColorAt(0.0, QColor(8, 11, 18, 222))
-                scrim.setColorAt(0.86, QColor(9, 12, 20, 196))
-                scrim.setColorAt(1.0, QColor(9, 12, 20, 150))
+                if light:
+                    scrim.setColorAt(0.0, QColor(8, 11, 18, 108))
+                    scrim.setColorAt(0.86, QColor(9, 12, 20, 76))
+                    scrim.setColorAt(1.0, QColor(9, 12, 20, 46))
+                else:
+                    scrim.setColorAt(0.0, QColor(8, 11, 18, 222))
+                    scrim.setColorAt(0.86, QColor(9, 12, 20, 196))
+                    scrim.setColorAt(1.0, QColor(9, 12, 20, 150))
                 p.fillRect(QRectF(0, 0, sw, h), scrim)
                 p.fillRect(QRectF(sw, 0, 1, h), QColor(255, 255, 255, 18))
         finally:

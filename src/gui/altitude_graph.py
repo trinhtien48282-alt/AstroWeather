@@ -3,10 +3,21 @@ import bisect
 import time
 from datetime import datetime, timedelta, timezone
 
-from gui.theme import ALT_BANDS, ALT_COLORS, ALT_H, ALT_W
+from gui.theme import ALT_BANDS, ALT_COLORS, ALT_H, ALT_W, score_color
 from weather.analysis import fmt_clock
 
 MIN_SPAN = 7200.0  # shortest zoom window, seconds
+
+
+def _mix(c1, c2, t):
+    """Blend two hex colours (t=0 -> c1, t=1 -> c2); tolerant of odd input."""
+    t = max(0.0, min(1.0, float(t)))
+    try:
+        a = [int(c1[j:j + 2], 16) for j in (1, 3, 5)]
+        b = [int(c2[j:j + 2], 16) for j in (1, 3, 5)]
+    except (TypeError, ValueError, IndexError):
+        return c1
+    return "#%02x%02x%02x" % tuple(int(round(a[k] + (b[k] - a[k]) * t)) for k in range(3))
 
 
 def fit_view(v0, v1, full0, full1):
@@ -67,10 +78,21 @@ class AltitudeGraph:
         sun = series(res["sun_alt"].tolist())
         cls = [0 if v > -0.833 else 1 if v > -6 else 2 if v > -12 else 3 if v > -18 else 4 for v in sun]
         start = 0
+        strata = 5
         for k in range(1, len(cls) + 1):
             if k == len(cls) or cls[k] != cls[start]:
-                c.create_rectangle(X(tv[start]), T, X(tv[min(k, len(tv) - 1)]), H - B, fill=ALT_BANDS[cls[start]], outline="")
+                x0, x1 = X(tv[start]), X(tv[min(k, len(tv) - 1)])
+                base = ALT_BANDS[cls[start]]
+                for j in range(strata):
+                    ya = T + (H - T - B) * j / strata
+                    yb = T + (H - T - B) * (j + 1) / strata
+                    # Slightly lighter toward the horizon, like a real twilight sky.
+                    col = _mix(base, "#9db8e8", 0.02 + 0.10 * (j / max(1, strata - 1)))
+                    c.create_rectangle(x0, ya, x1, yb + 0.5, fill=col, outline="")
                 start = k
+        # Horizon shadow: a quiet dark band at the bottom of the sky above the time axis.
+        for lo_alt, hi_alt, prog in ((0.0, 2.0, 0.55), (2.0, 4.5, 0.30), (4.5, 7.0, 0.14)):
+            c.create_rectangle(L, Y(hi_alt), W - R, Y(lo_alt), fill=_mix("#070b14", "#c8a97a", prog * 0.18), outline="")
         for a in (0, 30, 60, 90):
             c.create_line(L, Y(a), W - R, Y(a), fill="#2a3558")
             c.create_text(L - 5, Y(a), text=f"{a}", anchor="e", fill="#8fa3c8", font=("Segoe UI", 8))
@@ -104,11 +126,34 @@ class AltitudeGraph:
                 yield cur
         for pts in runs(series(res["moon_alt"].tolist())):
             c.create_line(*[v for xy in pts for v in xy], fill="#d8d2a8", dash=(5, 4), width=1)
+        # Cloud-cover strip along the bottom of the plot (from the nearest forecast hours).
+        cloud_bins = 64
+        strip_top, strip_bot = H - B - 9, H - B - 2
+        for j in range(cloud_bins):
+            ta = v0 + (v1 - v0) * j / cloud_bins
+            tb = v0 + (v1 - v0) * (j + 1) / cloud_bins
+            cloud = self._cloud_at((ta + tb) / 2)
+            if cloud is None:
+                continue
+            col = _mix(score_color(100.0 - max(0.0, min(100.0, cloud))), "#0b1020", 0.35)
+            c.create_rectangle(X(ta), strip_top, X(tb) + 0.5, strip_bot, fill=col, outline="")
         legend_x = L + 6
+        ma = res["min_alt"]
         for n, ti in enumerate(self.plot_set):
             col = ALT_COLORS[n % len(ALT_COLORS)]
-            for pts in runs(series(res["alt"][ti].tolist())):
+            alts = series(res["alt"][ti].tolist())
+            for pts in runs(alts):
                 c.create_line(*[v for xy in pts for v in xy], fill=col, width=2)
+            # Visibility-window markers: a short colored run along the top for each span above min altitude.
+            run_start = None
+            for k, a in enumerate(alts):
+                if a >= ma and run_start is None:
+                    run_start = tv[k]
+                if (a < ma or k == len(alts) - 1) and run_start is not None:
+                    run_end = tv[k]
+                    if run_end > run_start:
+                        c.create_line(X(run_start), T + 3, X(run_end), T + 3, fill=col, width=3)
+                    run_start = None
             o = res["targets"][ti]
             label = o["id"]
             c.create_text(legend_x, T + 24, text=label, anchor="w", fill=col, font=("Segoe UI", 9, "bold"))
@@ -118,6 +163,28 @@ class AltitudeGraph:
         if v0 <= now <= v1:
             c.create_line(X(now), T, X(now), H - B, fill="#5ec8ff", width=2)
         self.alt_geom = (v0, v1, L, R, W, T, H, B)
+
+    def _cloud_at(self, t):
+        """Nearest hourly forecast cloud cover (total %) at plan time t, or None when no forecast data is attached."""
+        a = getattr(self, "analysis", None)
+        hours = a.get("hours") if isinstance(a, dict) else None
+        if not hours:
+            return None
+        best, best_d = None, None
+        for h in hours:
+            try:
+                d = abs(float(h["ts"]) - t)
+            except (KeyError, TypeError, ValueError):
+                continue
+            if best_d is None or d < best_d:
+                best, best_d = h, d
+        if best is None:
+            return None
+        val = best.get("cloud")
+        try:
+            return float(val) if val is not None else None
+        except (TypeError, ValueError):
+            return None
 
     def on_alt_motion(self, event):
         g = getattr(self, "alt_geom", None)
@@ -135,6 +202,13 @@ class AltitudeGraph:
         for ti in self.plot_set[:6]:
             parts.append(f"{p['targets'][ti]['id']} {lerp(ts, p['alt'][ti], t):.0f}d")
         parts.append(f"Moon {lerp(ts, p['moon_alt'], t):.0f}d")
+        cloud = self._cloud_at(t)
+        if cloud is not None:
+            parts.append(f"cloud {cloud:.0f}%")
+        if self.plot_set:
+            row = next((r for r in p.get("rows", []) if r.get("ti") == self.plot_set[0]), None)
+            if row and row.get("best_ts") is not None:
+                parts.append(f"best {fmt_clock(row['best_ts'], p['offset'])}")
         c.create_text(L + 6, T + 8, text="   ".join(parts), anchor="w", fill="#e8eefc", font=("Segoe UI", 8, "bold"), tags="cross")
 
     def _alt_full(self):
